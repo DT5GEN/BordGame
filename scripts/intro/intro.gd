@@ -75,6 +75,7 @@ func _ready() -> void:
 	arm_r.rotation = Vector3(-1.1, 0, 0.35)
 	arm_l.rotation = Vector3(-1.1, 0, -0.35)
 	boy.set("posing", true)
+	boy.set("gear", false)
 	var sc := Models.scroll()
 	sc.name = "Scroll"
 	sc.position = Vector3(0, 0.5, 0.26)

@@ -1,15 +1,15 @@
 extends Node3D
-## Анимация героя: дыхание, моргание, взгляд, шаг с покачиванием, эмоции на лице, прыжок радости, отдача от удара.
+## Анимация пешки: дыхание, моргание, взгляд, шаг с покачиванием, эмоции на лице, прыжок радости, отдача от удара.
 ## Игра управляет полями walking / posing и вызывает emote("happy" | "hurt" | "angry" | "sad" | "wow" | "cheer").
 
 var walking := false
 var posing := false
+var gear := true             # показывать меч и щит, когда руки подняты
 
 var _t := 0.0
 var _body: Node3D
 var _torso: Node3D
 var _head: Node3D
-var _legs: Array = []
 var _arms: Array = []
 var _eyes: Array = []
 var _brows: Array = []
@@ -42,7 +42,6 @@ func _ready() -> void:
 	_body = get_node("Body")
 	_torso = _body.get_node_or_null("Torso")
 	_head = _body.get_node_or_null("Head")
-	_legs = [_body.get_node("LegL"), _body.get_node("LegR")]
 	_arms = [_body.get_node("ArmL"), _body.get_node("ArmR")]
 	if _head and _head.has_node("Face"):
 		var f: Node3D = _head.get_node("Face")
@@ -117,7 +116,7 @@ func _process(delta: float) -> void:
 	var s := sin(_t * 13.0)
 	var c2 := absf(s)
 	var breath := sin(_t * 2.4)
-	var y := lerpf(breath * 0.01, c2 * 0.075, _walk_k)
+	var y := lerpf(breath * 0.01, c2 * 0.13, _walk_k)
 	var lean := lerpf(0.0, 0.16, _walk_k)
 	var sq := 1.0 + lerpf(breath * 0.012, (c2 - 0.5) * 0.05, _walk_k)
 	var jump := 0.0
@@ -142,17 +141,9 @@ func _process(delta: float) -> void:
 		_head.rotation.x = lerpf(_head.rotation.x, -lean * 0.6 + (0.0 if _walk_k > 0.5 else sin(_t * 1.3) * 0.03), d10)
 		_head.rotation.z = lerpf(_head.rotation.z, (0.0 if _walk_k > 0.5 else sin(_t * 0.9) * 0.04), d10)
 		_head.rotation.y = lerpf(_head.rotation.y, _look * 9.0, minf(delta * 4.0, 1.0))
-	var leg_a := s * 0.85 * _walk_k
-	_legs[0].rotation.x = leg_a
-	_legs[1].rotation.x = -leg_a
-	if _act == "cheer":
-		# руки вверх
+	# меч и щит появляются, только когда игра их поднимает
+	for i in 2:
+		_arms[i].visible = gear and (_arms[i] as Node3D).rotation.length() > 0.2
+	if not posing:
 		for i in 2:
-			var side := 1.0 if i == 0 else -1.0
-			_arms[i].rotation.x = lerpf(_arms[i].rotation.x, 0.0, d10)
-			_arms[i].rotation.z = lerpf(_arms[i].rotation.z, 2.5 * side, minf(delta * 16.0, 1.0))
-	elif not posing:
-		_arms[0].rotation.x = lerpf(_arms[0].rotation.x, -s * 0.75 * _walk_k, d10 * 1.5)
-		_arms[1].rotation.x = lerpf(_arms[1].rotation.x, s * 0.75 * _walk_k, d10 * 1.5)
-		_arms[0].rotation.z = lerpf(_arms[0].rotation.z, 0.1 + breath * 0.035, d10)
-		_arms[1].rotation.z = lerpf(_arms[1].rotation.z, -0.1 - breath * 0.035, d10)
+			_arms[i].rotation = (_arms[i] as Node3D).rotation.lerp(Vector3.ZERO, d10)

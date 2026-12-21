@@ -130,87 +130,65 @@ static func arc(r: float, a0: float, a1: float, th: float, seg: int = 10) -> Arr
 	_arcs[key] = m
 	return m
 
-# ---------------------------------------------------------------- ГЕРОЙ
-## Узлы для анимации: Body, Body/LegL, LegR, ArmL, ArmR, Torso, Head; лицо — Head/Face/(EyeL, EyeR, BrowL, BrowR, Mouth).
+# ---------------------------------------------------------------- ПЕШКА
+## Шахматная пешка с лицом. Узлы для анимации: Body, Body/Head/Face; ArmR и ArmL — меч и щит,
+## они видны только когда игра их поднимает (бой). LegL и LegR пустые: пешка не шагает, а прыгает.
 static func hero(pr: Dictionary) -> Node3D:
 	var root := Node3D.new()
 	root.name = "Hero"
 	var body := Node3D.new()
 	body.name = "Body"
 	root.add_child(body)
-	var skin := Color(pr["skin"])
-	var hair := Color(pr["hair"])
-	var top := Color(pr["top"])
-	var top2 := Color(pr["top2"])
-	var pants := Color(pr["pants"])
-	var shoes := Color("5a3d2b")
-	for side in [-1, 1]:
+	var c := Color(pr["color"])
+	var dark_pawn := c.get_luminance() < 0.3
+	var trim := c.lightened(0.22) if dark_pawn else c.darkened(0.18)
+	for n in ["LegL", "LegR"]:
 		var leg := Node3D.new()
-		leg.name = "LegL" if side < 0 else "LegR"
-		leg.position = Vector3(0.072 * side, 0.27, 0)
+		leg.name = n
 		body.add_child(leg)
-		add(leg, capsule(0.064, 0.27), pants, Vector3(0, -0.11, 0))
-		add(leg, sphere(0.074, 14), shoes, Vector3(0, -0.232, 0.03), Vector3(1.0, 0.62, 1.45))
-	var torso := Node3D.new()
-	torso.name = "Torso"
-	torso.position = Vector3(0, 0.27, 0)
-	body.add_child(torso)
-	add(torso, capsule(0.152, 0.4), top, Vector3(0, 0.175, 0))
-	add(torso, cyl(0.156, 0.156, 0.05, 20), top2, Vector3(0, 0.055, 0))
-	add(torso, sphere(0.022, 8), Color("f1c40f"), Vector3(0, 0.055, 0.152), Vector3(1.2, 1.2, 0.6), Vector3.ZERO, 0.0, false)
-	add(torso, capsule(0.02, 0.27), top2, Vector3(0, 0.185, 0.138), Vector3(1, 1, 0.5), Vector3.ZERO, 0.0, false)
+	# подставка
+	add(body, cyl(0.245, 0.262, 0.07, 32), c, Vector3(0, 0.035, 0))
+	add(body, cyl(0.2, 0.23, 0.05, 32), trim, Vector3(0, 0.09, 0))
+	add(body, sphere(0.19, 28), c, Vector3(0, 0.125, 0), Vector3(1.0, 0.42, 1.0))
+	# ножка с плавным сужением
+	add(body, cyl(0.105, 0.165, 0.17, 28), c, Vector3(0, 0.235, 0))
+	add(body, cyl(0.082, 0.107, 0.17, 28), c, Vector3(0, 0.4, 0))
 	# воротник
-	var collar := TorusMesh.new()
-	collar.inner_radius = 0.075
-	collar.outer_radius = 0.125
-	collar.rings = 20
-	collar.ring_segments = 8
-	add(torso, collar, top2, Vector3(0, 0.335, 0), Vector3(1, 0.6, 1), Vector3.ZERO, 0.0, false)
-	for side in [-1, 1]:
-		var arm := Node3D.new()
-		arm.name = "ArmR" if side < 0 else "ArmL"  # герой смотрит в +Z: его правая рука на стороне −X
-		arm.position = Vector3(0.19 * side, 0.555, 0)
-		body.add_child(arm)
-		add(arm, capsule(0.052, 0.25), top, Vector3(0, -0.1, 0))
-		add(arm, cyl(0.056, 0.056, 0.03, 14), top2, Vector3(0, -0.19, 0), Vector3.ONE, Vector3.ZERO, 0.0, false)
-		add(arm, sphere(0.056, 14), skin, Vector3(0, -0.238, 0))
-		if side < 0:
-			# деревянный меч в правой руке
-			add(arm, cyl(0.014, 0.026, 0.44, 8), Color("b98248"), Vector3(0, -0.25, 0.2), Vector3(1, 1, 0.55), Vector3(1.5, 0, 0))
-			add(arm, capsule(0.018, 0.13), Color("6b4424"), Vector3(0, -0.24, 0.03), Vector3.ONE, Vector3(0, 0, 1.5708))
-		else:
-			# деревянный щит в левой руке
-			add(arm, cyl(0.125, 0.125, 0.03, 20), Color("9a6a36"), Vector3(0.055, -0.17, 0.02), Vector3.ONE, Vector3(0, 0, 1.5708))
-			add(arm, cyl(0.128, 0.128, 0.018, 20), Color("d8dde2"), Vector3(0.05, -0.17, 0.02), Vector3.ONE, Vector3(0, 0, 1.5708), 0.0, false)
-			add(arm, sphere(0.04, 10), Color("e8c36a"), Vector3(0.075, -0.17, 0.02), Vector3(0.5, 1, 1), Vector3.ZERO, 0.0, false)
+	add(body, cyl(0.165, 0.165, 0.045, 32), trim, Vector3(0, 0.495, 0))
+	add(body, sphere(0.14, 24), c, Vector3(0, 0.52, 0), Vector3(1.0, 0.36, 1.0))
 	var head := Node3D.new()
 	head.name = "Head"
-	head.position = Vector3(0, 0.8, 0)
+	head.position = Vector3(0, 0.73, 0)
 	body.add_child(head)
-	add(head, sphere(0.235, 28), skin, Vector3.ZERO, Vector3(1.0, 0.96, 0.98))
+	add(head, sphere(0.212, 32), c, Vector3.ZERO)
+	_face(head, {"skin": c.to_html(false)}, c.lightened(0.7) if dark_pawn else c)
+	var face: Node3D = head.get_node("Face")
+	face.scale = Vector3.ONE * 0.9
 	for side in [-1, 1]:
-		add(head, sphere(0.045, 10), skin, Vector3(0.225 * side, -0.02, 0.0), Vector3(0.5, 1, 0.8), Vector3.ZERO, 0.0, false)
-	_face(head, pr, hair)
-	var hr := Node3D.new()
-	hr.name = "Hair"
-	hr.scale = Vector3.ONE * 1.17
-	head.add_child(hr)
-	_hair(hr, pr, hair)
-	for c in hr.get_children():
-		if c is GeometryInstance3D:
-			c.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	_accessories(body, pr)
+		var arm := Node3D.new()
+		arm.name = "ArmR" if side < 0 else "ArmL"  # пешка смотрит в +Z: правая сторона на −X
+		arm.position = Vector3(0.24 * side, 0.52, 0)
+		arm.visible = false
+		body.add_child(arm)
+		if side < 0:
+			add(arm, cyl(0.014, 0.028, 0.44, 8), Color("b98248"), Vector3(0, -0.22, 0.2), Vector3(1, 1, 0.55), Vector3(1.5, 0, 0))
+			add(arm, capsule(0.02, 0.13), Color("6b4424"), Vector3(0, -0.21, 0.03), Vector3.ONE, Vector3(0, 0, 1.5708))
+		else:
+			add(arm, cyl(0.135, 0.135, 0.03, 24), Color("9a6a36"), Vector3(0.03, -0.17, 0.02), Vector3.ONE, Vector3(0, 0, 1.5708))
+			add(arm, sphere(0.042, 10), Color("e8c36a"), Vector3(0.05, -0.17, 0.02), Vector3(0.5, 1, 1), Vector3.ZERO, 0.0, false)
 	root.set_script(HeroAnim)
 	return root
 
 ## Лицо: глаза с веками, брови, румянец и набор ртов под эмоции.
-static func _face(head: Node3D, pr: Dictionary, hair: Color) -> void:
+static func _face(head: Node3D, pr: Dictionary, tone: Color) -> void:
 	var face := Node3D.new()
 	face.name = "Face"
 	head.add_child(face)
 	var dark := Color("23202f")
-	var iris := Color(pr.get("eyes", "5a3b22"))
-	var brow_c := hair.darkened(0.35)
+	var iris := Color("5a3b22")
+	var light_face := Color(pr["skin"]).get_luminance() >= 0.3
+	var ink := Color("23202f") if light_face else Color("efeaff")   # брови, рот и веки
+	var brow_c := tone.darkened(0.55) if light_face else ink
 	for side in [-1, 1]:
 		var eye := Node3D.new()
 		eye.name = "EyeL" if side < 0 else "EyeR"
@@ -229,12 +207,12 @@ static func _face(head: Node3D, pr: Dictionary, hair: Color) -> void:
 		dot(ball, sphere(0.012, 8), Color.WHITE, Vector3(0.013, 0.02, 0.028), Vector3(1, 1, 0.5), Vector3.ZERO, 1.6)
 		dot(ball, sphere(0.006, 6), Color.WHITE, Vector3(-0.012, -0.018, 0.027), Vector3(1, 1, 0.5), Vector3.ZERO, 1.2)
 		# ресничка-контур сверху
-		dot(open, arc(0.05, 25.0, 155.0, 0.007), dark, Vector3(0, 0.006, 0.014), Vector3(0.98, 1.2, 1))
+		dot(open, arc(0.05, 25.0, 155.0, 0.007), ink, Vector3(0, 0.006, 0.014), Vector3(0.98, 1.2, 1))
 		# закрытый глаз: дуга «радости» и черта «ой»
-		var happy := dot(eye, arc(0.042, 20.0, 160.0, 0.009), dark, Vector3(0, -0.022, 0.016))
+		var happy := dot(eye, arc(0.042, 20.0, 160.0, 0.009), ink, Vector3(0, -0.022, 0.016))
 		happy.name = "Happy"
 		happy.visible = false
-		var shut := dot(eye, capsule(0.009, 0.085), dark, Vector3(0, -0.004, 0.016), Vector3.ONE, Vector3(0, 0, 1.5708 + 0.3 * side))
+		var shut := dot(eye, capsule(0.009, 0.085), ink, Vector3(0, -0.004, 0.016), Vector3.ONE, Vector3(0, 0, 1.5708 + 0.3 * side))
 		shut.name = "Shut"
 		shut.visible = false
 		var brow := Node3D.new()
@@ -249,7 +227,7 @@ static func _face(head: Node3D, pr: Dictionary, hair: Color) -> void:
 	mouth.name = "Mouth"
 	mouth.position = Vector3(0, -0.128, 0.203)
 	face.add_child(mouth)
-	var lip := Color("7a3b34")
+	var lip := Color("7a3b34") if light_face else ink
 	var m1 := dot(mouth, arc(0.045, 215.0, 325.0, 0.0085), lip, Vector3(0, 0.036, 0))
 	m1.name = "Smile"
 	var m2 := Node3D.new()
@@ -267,97 +245,7 @@ static func _face(head: Node3D, pr: Dictionary, hair: Color) -> void:
 	for c in mouth.get_children():
 		c.visible = c.name == "Smile"
 
-static func _hair_base(head: Node3D, hair: Color) -> void:
-	add(head, sphere(0.214, 18, true), hair, Vector3(0, 0.035, -0.005), Vector3(1, 0.95, 1))
-	add(head, sphere(0.206, 16), hair, Vector3(0, -0.03, -0.055), Vector3(1.03, 1.0, 0.85))
-	_bangs(head, hair)
-
 ## Чёлка: три мягких пряди надо лбом.
-static func _bangs(head: Node3D, hair: Color) -> void:
-	for x in [-0.1, 0.0, 0.1]:
-		add(head, sphere(0.08, 12), hair, Vector3(x, 0.1 - absf(x) * 0.25, 0.14 - absf(x) * 0.3), Vector3(1.0, 0.6, 0.62), Vector3(0.35, 0, -x * 2.0), 0.0, false)
-
-static func _hair(head: Node3D, pr: Dictionary, hair: Color) -> void:
-	var st: String = pr["style"]
-	var hat_col := Color(pr["hat"]) if pr["hat"] != "" else hair
-	match st:
-		"cap":
-			_hair_base(head, hair)
-			add(head, sphere(0.226, 18, true), hat_col, Vector3(0, 0.06, -0.005))
-			add(head, cyl(0.15, 0.15, 0.022, 20), hat_col.darkened(0.08), Vector3(0, 0.075, 0.13), Vector3(1.0, 1.0, 0.95), Vector3(0.1, 0, 0))
-			add(head, sphere(0.05, 8), Color.WHITE, Vector3(0, 0.15, 0.17), Vector3(1, 1, 0.4))
-		"hood":
-			_bangs(head, hair)
-			add(head, sphere(0.255, 18, true), hat_col, Vector3(0, 0.02, -0.02))
-			add(head, sphere(0.245, 16), hat_col, Vector3(0, -0.05, -0.08), Vector3(1.0, 1.0, 0.85))
-		"ponytail":
-			_hair_base(head, hair)
-			add(head, sphere(0.075, 10), hair, Vector3(0, 0.08, -0.22))
-			add(head, capsule(0.055, 0.3), hair, Vector3(0, -0.08, -0.27), Vector3.ONE, Vector3(0.35, 0, 0))
-		"spiky":
-			_hair_base(head, hair)
-			var spikes := [Vector3(0, 0.2, 0.05), Vector3(0.12, 0.17, 0), Vector3(-0.12, 0.17, 0),
-				Vector3(0.07, 0.18, -0.12), Vector3(-0.07, 0.18, -0.12), Vector3(0, 0.12, -0.2)]
-			for s in spikes:
-				var sv: Vector3 = s
-				var mi := add(head, cyl(0.0, 0.07, 0.2, 6), hair, sv)
-				mi.rotation = Vector3(-sv.z * 3.5, 0, sv.x * 4.0)
-		"buns":
-			_hair_base(head, hair)
-			for side in [-1, 1]:
-				add(head, sphere(0.085, 10), hair, Vector3(0.13 * side, 0.17, -0.03))
-		"explorer":
-			_hair_base(head, hair)
-			add(head, cyl(0.31, 0.31, 0.025, 20), hat_col, Vector3(0, 0.13, 0))
-			add(head, cyl(0.165, 0.19, 0.15, 16), hat_col, Vector3(0, 0.21, 0))
-			add(head, cyl(0.192, 0.192, 0.035, 16), Color("4a3020"), Vector3(0, 0.155, 0))
-		"wizard":
-			_hair_base(head, hair)
-			add(head, cyl(0.3, 0.3, 0.025, 20), hat_col, Vector3(0, 0.13, 0))
-			add(head, cyl(0.0, 0.2, 0.46, 14), hat_col, Vector3(0, 0.35, -0.03), Vector3.ONE, Vector3(-0.22, 0, 0.08))
-			add(head, sphere(0.035, 6), Color("f1c40f"), Vector3(0.06, 0.3, 0.12), Vector3.ONE, Vector3.ZERO, 1.5)
-		"headband":
-			_hair_base(head, hair)
-			for s in [Vector3(0.08, 0.19, -0.02), Vector3(-0.08, 0.19, -0.02), Vector3(0, 0.17, -0.14)]:
-				var sv: Vector3 = s
-				var mi := add(head, cyl(0.0, 0.07, 0.18, 6), hair, sv)
-				mi.rotation = Vector3(-sv.z * 3.0, 0, sv.x * 3.0)
-			add(head, cyl(0.212, 0.212, 0.05, 18), hat_col, Vector3(0, 0.06, 0))
-			add(head, box(Vector3(0.04, 0.16, 0.02)), hat_col, Vector3(0.04, -0.03, -0.215), Vector3.ONE, Vector3(0.3, 0, 0.3))
-		"long":
-			_hair_base(head, hair)
-			add(head, capsule(0.17, 0.5), hair, Vector3(0, -0.17, -0.1), Vector3(1.05, 1, 0.55))
-		"bob":
-			_hair_base(head, hair)
-			for side in [-1, 1]:
-				add(head, sphere(0.12, 10), hair, Vector3(0.15 * side, -0.06, -0.02), Vector3(0.7, 1.2, 1))
-		_:
-			_hair_base(head, hair)
-
-static func _accessories(body: Node3D, pr: Dictionary) -> void:
-	var c := Color(pr["acc_col"])
-	for a in pr["acc"]:
-		match a:
-			"backpack":
-				add(body, box(Vector3(0.22, 0.25, 0.11)), c, Vector3(0, 0.45, -0.17))
-				add(body, box(Vector3(0.18, 0.08, 0.04)), c.darkened(0.2), Vector3(0, 0.39, -0.235))
-			"scarf":
-				var tm := TorusMesh.new()
-				tm.inner_radius = 0.08
-				tm.outer_radius = 0.15
-				add(body, tm, c, Vector3(0, 0.6, 0), Vector3(1, 0.8, 1))
-				add(body, box(Vector3(0.07, 0.2, 0.03)), c, Vector3(0.06, 0.5, -0.15), Vector3.ONE, Vector3(0.2, 0, 0.1))
-			"cape":
-				add(body, box(Vector3(0.32, 0.42, 0.03)), c, Vector3(0, 0.4, -0.155), Vector3.ONE, Vector3(0.12, 0, 0))
-			"goggles":
-				var head: Node3D = body.get_node("Head/Hair")
-				for side in [-1, 1]:
-					add(head, cyl(0.045, 0.045, 0.04, 10), c, Vector3(0.07 * side, 0.12, 0.165), Vector3.ONE, Vector3(1.3, 0, 0), 0.6)
-				add(head, cyl(0.213, 0.213, 0.025, 18), Color("3a2a20"), Vector3(0, 0.12, 0))
-			"bag":
-				add(body, box(Vector3(0.14, 0.14, 0.07)), c, Vector3(0.17, 0.33, 0.04))
-				add(body, box(Vector3(0.03, 0.4, 0.02)), c, Vector3(0, 0.47, 0.13), Vector3.ONE, Vector3(0, 0, 0.75))
-
 # ---------------------------------------------------------------- ПИТОМЕЦ
 static func pet_fox() -> Node3D:
 	var root := Node3D.new()

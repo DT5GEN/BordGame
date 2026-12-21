@@ -21,7 +21,7 @@ var team_cb: CheckBox
 var camp_cb: CheckBox
 var camp_on := false
 var start_btn: Button
-var hero := 0
+var hero := randi() % 10
 var ability := 0
 var team := 0
 var hero_btn: Button
@@ -260,10 +260,10 @@ func _profile() -> Dictionary:
 	return {"name": nm, "hero": hero, "ability": ability, "team": team}
 
 func _upd_profile() -> void:
-	var hn: String = DB.heroes[hero]["name"]
+	var hn: String = DB.heroes[hero]["title"]
 	var an: String = DB.ABILITIES[ability]["name"]
 	for b in [hero_btn, hero_btn.get_meta("room_btn")]:
-		b.text = "Герой: " + hn
+		b.text = hn
 	for b2 in [ab_btn, ab_btn.get_meta("room_btn")]:
 		b2.text = "Способность: " + an
 	team_btn.text = "Команда: " + ["Красные", "Синие"][team]
@@ -337,7 +337,7 @@ func _on_lobby(d: Dictionary) -> void:
 		c.queue_free()
 	var host_id := int(d.get("host", -1))
 	for pl in d["players"]:
-		var l := Style.label("%s%s — %s, %s%s" % ["★ " if int(pl["cid"]) == host_id else "", pl["name"], DB.heroes[int(pl["hero"])]["name"], DB.ABILITIES[int(pl["ability"])]["name"], (", " + ["Красные", "Синие"][int(pl["team"])]) if team_mode else ""], 20, Style.PARCH if pl["online"] else Color(Style.PARCH, 0.4), Style.font_bold)
+		var l := Style.label("%s%s — %s, %s%s" % ["★ " if int(pl["cid"]) == host_id else "", pl["name"], DB.heroes[int(pl["hero"])]["title"], DB.ABILITIES[int(pl["ability"])]["name"], (", " + ["Красные", "Синие"][int(pl["team"])]) if team_mode else ""], 20, Style.PARCH if pl["online"] else Color(Style.PARCH, 0.4), Style.font_bold)
 		players_box.add_child(l)
 	start_btn.visible = Net.host
 	start_btn.disabled = d["players"].size() < 2

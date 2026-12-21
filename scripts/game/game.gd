@@ -358,9 +358,16 @@ func _setup_players() -> void:
 	var team_explored := [_initial_explored(), _initial_explored()]
 	var team_discovered := [{}, {}]
 	var used := {}
+	var colors_taken := {}
 	for i in list.size():
 		var pc: Dictionary = list[i]
-		var pr: Dictionary = DB.heroes[pc["hero"]]
+		# двум игрокам — разные цвета: занятый заменяем следующим свободным (одинаково на всех устройствах)
+		var look := int(pc["hero"])
+		while colors_taken.has(look) and colors_taken.size() < DB.heroes.size():
+			look = (look + 1) % DB.heroes.size()
+		colors_taken[look] = true
+		var pr: Dictionary = DB.heroes[look]
+		var pcol := DB.pawn_color(look)
 		var node: Node3D = Models.hero(pr)
 		var team := int(pc.get("team", 0)) if team_mode else -1
 		var start: Vector2i = map.starts[i] if not team_mode else _team_start(team, used)
@@ -376,7 +383,7 @@ func _setup_players() -> void:
 		tm.inner_radius = 0.3
 		tm.outer_radius = 0.38
 		ring.mesh = tm
-		ring.material_override = Models.mat(DB.PLAYER_COLORS[i], 1.2)
+		ring.material_override = Models.mat(pcol, 1.2)
 		ring.scale = Vector3(1, 0.25, 1)
 		ring.position.y = 0.02
 		ring.name = "Ring"
@@ -394,7 +401,7 @@ func _setup_players() -> void:
 		tag.font = Style.font_bold
 		tag.font_size = 44
 		tag.outline_size = 12
-		tag.modulate = (DB.TEAM_COLORS[team] if team_mode else DB.PLAYER_COLORS[i]).lightened(0.3)
+		tag.modulate = DB.TEAM_COLORS[team].lightened(0.3) if team_mode else DB.label_color(pcol)
 		tag.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 		tag.no_depth_test = true
 		tag.pixel_size = 0.004
@@ -417,7 +424,7 @@ func _setup_players() -> void:
 			start_items.append("potion")   # «Благословение сезона» тому, кто отстаёт в кампании
 			hand.append(DB.random_trap(rng))
 		players.append({
-			"idx": i, "name": pc["name"], "slot": pc.get("slot", i), "hero": pc["hero"], "color": DB.PLAYER_COLORS[i],
+			"idx": i, "name": pc["name"], "slot": pc.get("slot", i), "hero": look, "color": pcol,
 			"hp": hp_max, "max_hp": hp_max, "dmg_mult": kb, "step_mult": 1.0 + (kb - 1.0) * 0.5,
 			"ability": ab_id, "summons": [rng.randi_range(0, DB.summons.size() - 1)], "bonus_done": false,
 			"rerolled": false, "moved": false, "block_summon": 0, "now_block_summon": false,

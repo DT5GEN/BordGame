@@ -33,6 +33,7 @@ var camp_cb: CheckBox
 var preview_root: Node3D
 var preview_hero: Node3D
 var preview_name: Label
+var swatches: Array = []
 var preview_title: Label
 var ability_lbl: Label
 var ability_txt: Label
@@ -48,7 +49,7 @@ func _ready() -> void:
 	get_viewport().size_changed.connect(func(): size = get_viewport_rect().size)
 	var used := []
 	for i in 10:
-		var h := (i * 3) % DB.heroes.size()
+		var h := i % DB.heroes.size()
 		slots.append({"name": DB.heroes[h]["name"], "hero": h, "pet": false, "team": i % 2, "ability": i % DB.ABILITIES.size()})
 	var lc: Dictionary = DB.last_config
 	if not lc.is_empty():
@@ -112,19 +113,19 @@ void fragment() {
 	preview_root = Node3D.new()
 	sv.add_child(preview_root)
 	var cam := Camera3D.new()
-	cam.position = Vector3(0, 1.0, 2.6)
+	cam.position = Vector3(0, 1.15, 3.3)
 	cam.fov = 38
 	preview_root.add_child(cam)
-	cam.look_at(Vector3(0, 0.55, 0))
+	cam.look_at(Vector3(0, 0.2, 0))
 	var sun := DirectionalLight3D.new()
 	sun.rotation_degrees = Vector3(-40, 30, 0)
-	sun.light_energy = 1.2
+	sun.light_energy = 0.55
 	sun.shadow_enabled = true
 	preview_root.add_child(sun)
 	var fill := OmniLight3D.new()
 	fill.position = Vector3(-1.5, 1.2, 1.5)
 	fill.light_color = Color("ffc890")
-	fill.light_energy = 0.8
+	fill.light_energy = 0.25
 	fill.omni_range = 5
 	preview_root.add_child(fill)
 	var we := WorldEnvironment.new()
@@ -132,7 +133,7 @@ void fragment() {
 	env.background_mode = Environment.BG_CLEAR_COLOR
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	env.ambient_light_color = Color(0.6, 0.65, 0.75)
-	env.ambient_light_energy = 0.6
+	env.ambient_light_energy = 0.3
 	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
 	we.environment = env
 	preview_root.add_child(we)
@@ -145,7 +146,7 @@ void fragment() {
 	pinfo.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
 	pinfo.anchor_left = 0.68
 	pinfo.anchor_top = 1.0
-	pinfo.offset_top = -210
+	pinfo.offset_top = -252
 	pinfo.offset_bottom = -30
 	pinfo.offset_right = -8
 	pinfo.alignment = BoxContainer.ALIGNMENT_CENTER
@@ -157,6 +158,19 @@ void fragment() {
 	preview_title = Style.outlined(Style.label("", 24, Style.PARCH), 6)
 	preview_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	pinfo.add_child(preview_title)
+	# палитра пешки
+	var pal := HBoxContainer.new()
+	pal.alignment = BoxContainer.ALIGNMENT_CENTER
+	pal.add_theme_constant_override("separation", 5)
+	pinfo.add_child(pal)
+	for h in DB.heroes.size():
+		var sw := Button.new()
+		sw.custom_minimum_size = Vector2(32, 32)
+		sw.tooltip_text = DB.heroes[h]["title"]
+		sw.focus_mode = Control.FOCUS_NONE
+		sw.pressed.connect(func(): _pick_color(h))
+		pal.add_child(sw)
+		swatches.append(sw)
 	# выбор способности для выбранного игрока
 	var ah := HBoxContainer.new()
 	ah.alignment = BoxContainer.ALIGNMENT_CENTER
@@ -184,9 +198,9 @@ void fragment() {
 	var v := VBoxContainer.new()
 	v.add_theme_constant_override("separation", 10)
 	panel.add_child(v)
-	var t := Style.outlined(Style.label("Осколки Долины", 56, Style.GOLD, Style.font_title), 8)
+	var t := Style.outlined(Style.label("Шах и маг", 56, Style.GOLD, Style.font_title), 8)
 	v.add_child(t)
-	v.add_child(Style.label("Пошаговое приключение • версия 0.8", 18, Color(Style.PARCH, 0.7)))
+	v.add_child(Style.label("Режим «Осколки Долины» • версия 0.9", 18, Color(Style.PARCH, 0.7)))
 	var ch := HBoxContainer.new()
 	v.add_child(ch)
 	ch.add_child(Style.label("Игроков:", 24, Style.PARCH, Style.font_bold))
@@ -301,7 +315,13 @@ void fragment() {
 	bh.add_child(sbn)
 
 func _set_count(n: int) -> void:
+	var before := count
 	count = clampi(n, 1, 10)
+	for i in range(before, count):
+		var h: int = slots[i]["hero"]
+		while _color_taken(h, i):
+			h = (h + 1) % DB.heroes.size()
+		_set_look(i, h)
 	selected = mini(selected, count - 1)
 	_refresh()
 
@@ -324,7 +344,7 @@ func _refresh() -> void:
 func _make_row(i: int) -> Control:
 	var s: Dictionary = slots[i]
 	var pc := PanelContainer.new()
-	var col: Color = DB.PLAYER_COLORS[i]
+	var col: Color = DB.pawn_color(s["hero"])
 	pc.add_theme_stylebox_override("panel", Style.sb(Color(0.2, 0.13, 0.08, 0.9) if i == selected else Color(0.1, 0.07, 0.05, 0.7), col if i == selected else Color(col, 0.35), 2, 12, 6))
 	pc.gui_input.connect(func(e):
 		if e is InputEventMouseButton and e.pressed:
@@ -340,7 +360,7 @@ func _make_row(i: int) -> Control:
 	le.text = s["name"]
 	le.max_length = 14
 	le.custom_minimum_size.x = 150
-	le.placeholder_text = "Имя героя"
+	le.placeholder_text = "Имя игрока"
 	le.text_changed.connect(func(tx): slots[i]["name"] = tx)
 	le.focus_entered.connect(func(): _select(i, false))
 	h.add_child(le)
@@ -391,11 +411,36 @@ func _select(i: int, rebuild := true) -> void:
 func _cycle(i: int, d: int) -> void:
 	var s: Dictionary = slots[i]
 	var old_name: String = DB.heroes[s["hero"]]["name"]
-	s["hero"] = posmod(s["hero"] + d, DB.heroes.size())
+	var h: int = posmod(s["hero"] + d, DB.heroes.size())
+	while _color_taken(h, i):
+		h = posmod(h + d, DB.heroes.size())
+	s["hero"] = h
 	if s["name"] == old_name or s["name"] == "":
 		s["name"] = DB.heroes[s["hero"]]["name"]
 	selected = i
 	_refresh()
+
+func _color_taken(h: int, me: int) -> bool:
+	for k in count:
+		if k != me and int(slots[k]["hero"]) == h:
+			return true
+	return false
+
+## Палитра: нажатие красит пешку выбранного игрока. Занятый цвет меняется местами с его хозяином.
+func _pick_color(h: int) -> void:
+	var s: Dictionary = slots[selected]
+	var mine: int = s["hero"]
+	for k in count:
+		if k != selected and int(slots[k]["hero"]) == h:
+			_set_look(k, mine)
+	_set_look(selected, h)
+	_refresh()
+
+func _set_look(i: int, h: int) -> void:
+	var s: Dictionary = slots[i]
+	if s["name"] == DB.heroes[s["hero"]]["name"] or s["name"] == "":
+		s["name"] = DB.heroes[h]["name"]
+	s["hero"] = h
 
 func _update_preview() -> void:
 	if preview_hero:
@@ -410,6 +455,11 @@ func _update_preview() -> void:
 		preview_hero.add_child(pet)
 	preview_name.text = s["name"] if s["name"] != "" else pr["name"]
 	preview_title.text = pr["title"]
+	for h in swatches.size():
+		var on: bool = h == int(s["hero"])
+		var box := Style.sb(DB.pawn_color(h), Color.WHITE if on else Color(1, 1, 1, 0.25), 4 if on else 1, 18, 0)
+		for state in ["normal", "hover", "pressed"]:
+			swatches[h].add_theme_stylebox_override(state, box)
 	var ab: Dictionary = DB.ability(int(s["ability"]))
 	ability_lbl.text = ab["name"]
 	ability_txt.text = ab["text"]
