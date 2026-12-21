@@ -3,6 +3,7 @@ extends Node
 
 const Menu = preload("res://scripts/menu/main_menu.gd")
 const Game = preload("res://scripts/game/game.gd")
+const Arena = preload("res://scripts/chess/arena.gd")
 const Intro = preload("res://scripts/intro/intro.gd")
 const Camp = preload("res://scripts/game/campaign.gd")
 const Transition = preload("res://scripts/intro/transition.gd")
@@ -76,6 +77,8 @@ func _ready() -> void:
 				await get_tree().process_frame
 			print("   result=", res[0])
 		get_tree().quit()
+	elif "--arenatest" in OS.get_cmdline_user_args():
+		_arenatest.call_deferred()
 	elif "--herotest" in OS.get_cmdline_user_args():
 		show_menu()
 		await _wait(2.6)
@@ -141,6 +144,13 @@ func show_menu() -> void:
 	_switch(m)
 
 func start_game(cfg: Dictionary) -> void:
+	if cfg.get("mode", "") == "survivor":
+		var ar := Arena.new()
+		ar.cfg = cfg
+		ar.exit_to_menu.connect(show_menu, CONNECT_DEFERRED)
+		ar.restart_game.connect(_restart, CONNECT_DEFERRED)
+		_switch(ar)
+		return
 	var g := Game.new()
 	g.cfg = cfg
 	g.exit_to_menu.connect(show_menu)
@@ -1143,4 +1153,91 @@ func _gfxmovie() -> void:
 		n.emote(em, 1.3)
 		await _wait(1.5)
 	await _wait(0.8)
+	get_tree().quit()
+
+# ------------------------------------------------------------ проверка режима «Последний выживший»: играем через экран
+func _arenatest() -> void:
+	show_menu()
+	await _wait(1.0)
+	current.mode = "survivor"
+	current._set_count(4)
+	await _wait(0.6)
+	await _shot("a_menu")
+	current._start()
+	await _wait(0.8)
+	await _shot("a_pass")
+	var a = current
+	var rnd := RandomNumberGenerator.new()
+	rnd.seed = 5
+	var shots := {}
+	var turns := 0
+	var steps := 0
+	while not a.r.over and turns < 60 and steps < 600:
+		steps += 1
+		if a.waiting:
+			turns += 1
+			a.overlay.visible = false
+			a.waiting = false
+			# первые ходы: сводим пешки вместе и даём карты, чтобы было что показать
+			if turns == 1:
+				for i in a.r.players.size():
+					a.r.players[i]["pos"] = Vector2i(6 + i * 2, 6 + i % 2)
+				a.r.players[0]["hand"] = [2, 25, 39, 50, 60, 83]
+				a._settle()
+			a._focus()
+			a._refresh()
+			await _wait(0.25)
+		if turns == 1 and not shots.has("start"):
+			shots["start"] = true
+			await _wait(0.6)
+			await _shot("a_start")
+			a._select(1)
+			await _wait(0.3)
+			await _shot("a_target")
+			await a._play(a.r.targets(a.r.me()["hand"][1])[0])
+			await _wait(0.3)
+			continue
+		var t: Dictionary = a.r.t
+		var cmd := {}
+		if not (t["choices"] as Array).is_empty():
+			cmd = {"c": "choose", "i": 0}
+		elif not (t["extra"] as Array).is_empty():
+			cmd = {"c": "step", "to": a.r.extra_targets()[0]}
+		elif not t["rolled"]:
+			cmd = {"c": "roll"}
+		elif not t["moved"]:
+			if not shots.has("reach"):
+				shots["reach"] = true
+				await _wait(0.3)
+				await _shot("a_reach")
+			var mv: Array = a.r.move_targets()
+			cmd = {"c": "move", "to": mv[rnd.randi_range(0, mv.size() - 1)]}
+		else:
+			var hand: Array = a.r.me()["hand"]
+			var played := false
+			for h in hand.size():
+				if a.r.why_not(hand[h]) != "" or a.r.cards[hand[h]]["target"] == "two":
+					continue
+				a._select(h)
+				await _wait(0.1)
+				var tg: Array = a.r.targets(hand[h])
+				a._play(tg[0])
+				if not shots.has("fx") and a.r.cards[hand[h]].get("atk", false):
+					shots["fx"] = true
+					await _wait(0.32)
+					await _shot("a_fx")
+				played = true
+				break
+			if not played:
+				cmd = {"c": "end"}
+		if not cmd.is_empty():
+			a._do(cmd)
+		while a.busy:
+			await get_tree().process_frame
+		await get_tree().process_frame
+	a.overlay.visible = false
+	a._overview()
+	await _wait(1.5)
+	await _shot("a_board")
+	print("ARENA turns=", turns, " over=", a.r.over)
 	get_tree().quit()

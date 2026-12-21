@@ -18,6 +18,10 @@ const SIZES := [
 
 var slots: Array = []
 var count := 2
+var mode := "shards"          # "shards" — Осколки Долины, "survivor" — Последний выживший
+var mode_btns := {}
+var shards_only: Array = []   # то, что в других режимах не нужно
+var mode_lbl: Label
 var team_mode := false
 var team_cb: CheckBox
 var team_info: Label
@@ -58,6 +62,7 @@ func _ready() -> void:
 		for i in lp.size():
 			slots[i] = {"name": lp[i]["name"], "hero": lp[i]["hero"], "pet": i == DB.last_winner_slot, "team": int(lp[i].get("team", i % 2)), "ability": int(lp[i].get("ability", i % DB.ABILITIES.size()))}
 		team_mode = lc.get("team_mode", false)
+		mode = lc.get("mode", "shards")
 		die = lc.get("die", "D6")
 		for i in SIZES.size():
 			if SIZES[i][1] == lc["size"]:
@@ -190,6 +195,8 @@ void fragment() {
 	ability_txt.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	ability_txt.custom_minimum_size.x = 380
 	pinfo.add_child(ability_txt)
+	shards_only.append(ah)
+	shards_only.append(ability_txt)
 	# Левая панель
 	var panel := PanelContainer.new()
 	panel.position = Vector2(28, 12)
@@ -200,7 +207,21 @@ void fragment() {
 	panel.add_child(v)
 	var t := Style.outlined(Style.label("Шах и маг", 56, Style.GOLD, Style.font_title), 8)
 	v.add_child(t)
-	v.add_child(Style.label("Режим «Осколки Долины» • версия 0.9", 18, Color(Style.PARCH, 0.7)))
+	var mh := HBoxContainer.new()
+	v.add_child(mh)
+	mh.add_child(Style.label("Режим:", 22, Style.PARCH, Style.font_bold))
+	for it in [["shards", "Осколки Долины"], ["survivor", "Последний выживший"]]:
+		var b := Style.button(it[1], 19)
+		b.toggle_mode = true
+		b.pressed.connect(func():
+			mode = it[0]
+			if mode == "survivor" and count < 2:
+				count = 2
+			_refresh())
+		mh.add_child(b)
+		mode_btns[it[0]] = b
+	mode_lbl = Style.label("v0.9", 16, Color(Style.PARCH, 0.6))
+	mh.add_child(mode_lbl)
 	var ch := HBoxContainer.new()
 	v.add_child(ch)
 	ch.add_child(Style.label("Игроков:", 24, Style.PARCH, Style.font_bold))
@@ -217,7 +238,9 @@ void fragment() {
 	var sp := Control.new()
 	sp.custom_minimum_size.x = 20
 	ch.add_child(sp)
-	ch.add_child(Style.label("Карта:", 24, Style.PARCH, Style.font_bold))
+	var map_lbl := Style.label("Карта:", 24, Style.PARCH, Style.font_bold)
+	ch.add_child(map_lbl)
+	shards_only.append(map_lbl)
 	for i in SIZES.size():
 		var b := Style.button(SIZES[i][0], 19)
 		b.toggle_mode = true
@@ -225,6 +248,7 @@ void fragment() {
 		b.pressed.connect(func(): _choose_size(i))
 		ch.add_child(b)
 		size_btns.append(b)
+		shards_only.append(b)
 	code_edit = LineEdit.new()
 	code_edit.placeholder_text = "код карты"
 	code_edit.tooltip_text = "Введи код, чтобы сыграть ту же карту ещё раз. Пусто — новая карта"
@@ -232,6 +256,7 @@ void fragment() {
 	code_edit.custom_minimum_size.x = 120
 	code_edit.add_theme_font_size_override("font_size", 18)
 	ch.add_child(code_edit)
+	shards_only.append(code_edit)
 	# кубик партии — один на всех и до конца игры
 	var dh := HBoxContainer.new()
 	v.add_child(dh)
@@ -257,11 +282,13 @@ void fragment() {
 		team_mode = on
 		_refresh())
 	opt_row.add_child(team_cb)
+	shards_only.append(team_cb)
 	camp_cb = CheckBox.new()
 	camp_cb.text = "Кампания: Лето, Осень, Зима и дракон"
 	camp_cb.button_pressed = DB.last_config.has("camp")
 	camp_cb.add_theme_font_size_override("font_size", 19)
 	v.add_child(camp_cb)
+	shards_only.append(camp_cb)
 	var rs := ScrollContainer.new()
 	rs.custom_minimum_size = Vector2(0, 190)
 	# широкий ползунок прокрутки, чтобы попадать пальцем
@@ -283,6 +310,8 @@ void fragment() {
 	rules_cb.button_pressed = DB.last_config.is_empty()
 	rules_cb.add_theme_font_size_override("font_size", 19)
 	opt_row.add_child(rules_cb)
+	shards_only.append(rules_cb)
+	shards_only.append(opt_row)
 	if not Net.saved_session().is_empty():
 		var rj := Style.button("↩ Вернуться в начатую сетевую игру", 22)
 		rj.add_theme_stylebox_override("normal", Style.sb(Color("2f5a3a"), Style.GOLD, 2, 12, 10))
@@ -290,6 +319,7 @@ void fragment() {
 			net_lobby.open()
 			net_lobby.rejoin_btn.pressed.emit())
 		v.add_child(rj)
+		shards_only.append(rj)
 	var bh := HBoxContainer.new()
 	v.add_child(bh)
 	var go := Style.button("В путь!", 34, 210)
@@ -301,22 +331,25 @@ void fragment() {
 	var rb := Style.button("Правила", 19)
 	rb.pressed.connect(func(): papyrus.open())
 	bh.add_child(rb)
+	shards_only.append(rb)
 	var ib := Style.button("История", 19)
 	ib.pressed.connect(func(): intro_requested.emit())
 	bh.add_child(ib)
 	var eb := Style.button("Редактор карт", 19)
 	eb.pressed.connect(func(): card_editor.open())
 	bh.add_child(eb)
+	shards_only.append(eb)
 	var nb := Style.button("По сети", 19)
 	nb.pressed.connect(func(): net_lobby.open())
 	bh.add_child(nb)
+	shards_only.append(nb)
 	var sbn := Style.button("Настройки", 19)
 	sbn.pressed.connect(func(): settings_panel.open())
 	bh.add_child(sbn)
 
 func _set_count(n: int) -> void:
 	var before := count
-	count = clampi(n, 1, 10)
+	count = clampi(n, 2 if mode == "survivor" else 1, 10)
 	for i in range(before, count):
 		var h: int = slots[i]["hero"]
 		while _color_taken(h, i):
@@ -331,6 +364,10 @@ func _choose_size(i: int) -> void:
 
 func _refresh() -> void:
 	count_lbl.text = str(count)
+	for k in mode_btns:
+		mode_btns[k].button_pressed = k == mode
+	for c in shards_only:
+		c.visible = mode == "shards"
 	for i in size_btns.size():
 		size_btns[i].button_pressed = i == size_idx
 	for d in die_btns:
@@ -376,7 +413,7 @@ func _make_row(i: int) -> Control:
 	var r := Style.button("▶", 20, 40)
 	r.pressed.connect(func(): _cycle(i, 1))
 	h.add_child(r)
-	if team_mode:
+	if team_mode and mode == "shards":
 		var tb := Style.button(["Красные", "Синие"][s["team"]], 17, 96)
 		var tc: Color = DB.TEAM_COLORS[s["team"]]
 		tb.add_theme_stylebox_override("normal", Style.sb(tc.darkened(0.35), tc, 2, 10, 6))
@@ -397,6 +434,7 @@ func _make_row(i: int) -> Control:
 		else:
 			_update_preview())
 	h.add_child(pet)
+	pet.visible = mode == "shards"
 	return pc
 
 func _select(i: int, rebuild := true) -> void:
@@ -489,6 +527,11 @@ func _start() -> void:
 		if n0 == 0 or n0 == list.size():
 			tm = false
 	var cfg := {"players": list, "size": SIZES[size_idx][1], "show_rules": rules_cb.button_pressed, "team_mode": tm, "die": die}
+	if mode == "survivor":
+		cfg = {"mode": "survivor", "players": list, "size": SIZES[size_idx][1], "die": die}
+		DB.last_config = cfg
+		start_requested.emit(cfg)
+		return
 	if code_edit.text.strip_edges().is_valid_int():
 		cfg["seed"] = int(code_edit.text.strip_edges())
 	if camp_cb.button_pressed:

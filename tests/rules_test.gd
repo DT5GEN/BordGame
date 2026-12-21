@@ -1,0 +1,215 @@
+extends SceneTree
+## Проверка правил без графики: godot --headless -s tests/rules_test.gd
+## 1) точечные проверки правил сына; 2) сотни партий ботами: каждая карта должна разыгрываться без сбоев.
+
+const Rules = preload("res://scripts/chess/rules.gd")
+var fails := 0
+
+func check(ok: bool, what: String) -> void:
+	if not ok:
+		fails += 1
+		print("FAIL: ", what)
+
+func game(n := 2, seed_ := 1):
+	var g = Rules.new()
+	var list: Array = []
+	for i in n:
+		list.append({"name": "P%d" % i, "hero": i})
+	g.setup(list, seed_)
+	return g
+
+## Дать игроку i карту с номером num (как в файле сына).
+func give(g, i: int, num: int) -> int:
+	g.players[i]["hand"].append(num - 1)
+	return g.players[i]["hand"].size() - 1
+
+func play(g, num: int, tg = null) -> bool:
+	return g.apply({"c": "play", "h": give(g, g.cur, num), "target": tg})
+
+func near(g) -> void:
+	g.players[0]["pos"] = Vector2i(3, 3)
+	g.players[1]["pos"] = Vector2i(4, 3)
+
+func _initialize() -> void:
+	_rules()
+	_bots()
+	print("RULES TEST fails=", fails)
+	quit(1 if fails > 0 else 0)
+
+func _rules() -> void:
+	var g = game()
+	var counts := [0, 0, 0]
+	for c in g.tier:
+		counts[g.tier[c]] += 1
+	check(counts[2] == 10, "10 золотых клеток")
+	check(counts[1] == 96, "серебряных четверть остальных: %d" % counts[1])
+	check(g.deck.filter(func(x): return x >= 90).size() == 10, "ровно 10 редких карт на поле")
+	check(g.tier.size() == 22 * 18 - 4, "сейф-зона без карт")
+	# все шаги обязательны: чётность и дальность
+	g.apply({"c": "roll"})
+	var from: Vector2i = g.me()["pos"]
+	var steps: int = g.t["steps"]
+	for c in g.move_targets():
+		var d: int = Rules.walk_dist(from, c)
+		check(d <= steps and (steps - d) % 2 == 0, "клетка хода")
+	check(not g.apply({"c": "end"}), "нельзя закончить ход, не сходив")
+	# края соединены для ходьбы, но не для атак
+	check(Rules.walk_dist(Vector2i(0, 0), Vector2i(21, 17)) == 2, "ходьба через край")
+	check(Rules.shot_dist(Vector2i(0, 0), Vector2i(21, 17)) == 38, "через край не бьют")
+	# атака и ещё одна карта
+	g = game()
+	near(g)
+	check(play(g, 3, 1), "меч")
+	check(g.players[1]["hp"] == 16, "меч: −4")
+	check(not play(g, 3, 1), "вторую атаку нельзя")
+	g.players[0]["hp"] = 10
+	check(play(g, 61), "аптечка после атаки")
+	check(g.players[0]["hp"] == 13, "аптечка +3")
+	check(not play(g, 61), "третью карту нельзя")
+	# нельзя атаковать во время шагов, можно в конце
+	g = game()
+	near(g)
+	g.apply({"c": "roll"})
+	check(not play(g, 1, 1), "во время шагов нельзя")
+	# сейф-зона
+	g = game()
+	near(g)
+	g.players[1]["pos"] = Vector2i(10, 8)
+	g.players[0]["pos"] = Vector2i(9, 8)
+	check(not play(g, 1, 1), "в сейф-зоне урон не получить")
+	g.players[0]["pos"] = Vector2i(10, 8)
+	g.players[1]["pos"] = Vector2i(9, 8)
+	check(not play(g, 1, 1), "из сейф-зоны не атаковать")
+	# защита действует до своего следующего хода
+	g = game()
+	near(g)
+	g.players[1]["st"]["iron"] = 5
+	play(g, 4, 1)
+	check(g.players[1]["hp"] == 19, "железная защита −5")
+	g = game()
+	near(g)
+	g.cur = 1
+	g._begin_turn()
+	play(g, 75)
+	g.cur = 0
+	g._begin_turn()
+	play(g, 7, 1)
+	check(g.players[1]["hp"] == 20, "уклонение")
+	g.cur = 1
+	g._begin_turn()
+	check(not g.players[1]["st"].has("cancel"), "защита снята в начале своего хода")
+	# рукоять пробивает защиту, последний рубеж
+	g = game()
+	near(g)
+	g.players[1]["st"]["cancel"] = 1
+	play(g, 13, 1)
+	check(g.players[1]["hp"] == 18, "рукоять игнорирует защиту")
+	g = game()
+	near(g)
+	g.players[1]["hp"] = 3
+	g.players[1]["st"]["laststand"] = 1
+	play(g, 7, 1)
+	check(g.players[1]["hp"] == 1 and g.players[1]["alive"], "последний рубеж")
+	# победа
+	g = game()
+	near(g)
+	g.players[1]["hp"] = 2
+	play(g, 1, 1)
+	check(g.over and g.winner == 0, "последний выживший")
+	# карта за клетку — только в конце хода и один раз
+	g = game()
+	g.apply({"c": "roll"})
+	var to: Vector2i = g.move_targets()[0]
+	var was: int = g.me()["hand"].size()
+	var need: int = int(g.tier.get(to, -1)) + 1
+	g.apply({"c": "move", "to": to})
+	check(g.players[0]["hand"].size() == was + need, "карты по цвету клетки")
+	check(g.used.get(to, -1) == 0 or need == 0, "клетка помечена")
+
+func _bots() -> void:
+	var played := {}
+	var finished := 0
+	var turns := 0
+	var rnd := RandomNumberGenerator.new()
+	for s in 600:
+		rnd.seed = s
+		var g = game(2 + s % 5, 1000 + s)
+		var guard := 0
+		while not g.over and guard < 4000:
+			guard += 1
+			_bot_step(g, rnd, played)
+			g.events.clear()
+			for p in g.players:
+				check(p["hp"] >= 0 and p["hp"] <= 20, "здоровье в пределах")
+				check(Rules.inb(p["pos"]), "пешка на поле")
+			if fails > 0:
+				print("seed ", s)
+				return
+		if g.over:
+			finished += 1
+			turns += g.turn_no
+		else:
+			var info: Array = []
+			for p in g.players:
+				if p["alive"]:
+					var atk: int = p["hand"].filter(func(n): return g.cards[n].get("atk", false)).size()
+					info.append("%s hp=%d карт=%d атак=%d pos=%s" % [p["name"], p["hp"], p["hand"].size(), atk, p["pos"]])
+			print("не закончилась: seed=", s, " ходов=", g.turn_no, " колода=", g.deck.size(), " ", info)
+	var missing: Array = []
+	for n in range(1, 101):
+		if not played.has(n - 1):
+			missing.append(n)
+	print("партий закончено: %d из 600, ходов в среднем: %d" % [finished, turns / maxi(1, finished)])
+	print("карт разыграно: %d из 100, не сыграны: %s" % [played.size(), missing])
+
+func _try_cards(g, rnd: RandomNumberGenerator, played: Dictionary) -> bool:
+	var hand: Array = g.me()["hand"]
+	var order := range(hand.size())
+	var start := rnd.randi_range(0, maxi(0, order.size() - 1))
+	for k in order.size():
+		var h: int = (start + k) % order.size()
+		var n: int = hand[h]
+		if g.why_not(n) != "":
+			continue
+		var tg = g.targets(n)[rnd.randi_range(0, g.targets(n).size() - 1)]
+		var a := {"c": "play", "h": h, "target": tg}
+		if g.cards[n]["target"] == "two":
+			var second: Array = g.targets(n, tg)
+			a["target2"] = second[rnd.randi_range(0, second.size() - 1)]
+		var ok: bool = g.apply(a)
+		check(ok, "карта %d не разыгралась, хотя разрешена" % (n + 1))
+		played[n] = true
+		return true
+	return false
+
+func _bot_step(g, rnd: RandomNumberGenerator, played: Dictionary) -> void:
+	if not (g.t["choices"] as Array).is_empty():
+		g.apply({"c": "choose", "i": rnd.randi_range(0, 1)})
+		return
+	if not (g.t["extra"] as Array).is_empty():
+		var x: Array = g.extra_targets()
+		g.apply({"c": "step", "to": x[rnd.randi_range(0, x.size() - 1)]})
+		return
+	if not g.t["rolled"]:
+		if rnd.randf() < 0.5 and _try_cards(g, rnd, played):
+			return
+		g.apply({"c": "roll"})
+		return
+	if not g.t["moved"]:
+		# бот идёт к ближайшему сопернику
+		var best: Array = []
+		var bd := 999
+		for c in g.move_targets():
+			var d := 999
+			for j in g.players.size():
+				if j != g.cur and g.players[j]["alive"]:
+					d = mini(d, Rules.shot_dist(c, g.players[j]["pos"]))
+			d += rnd.randi_range(0, 3)
+			if d < bd:
+				bd = d
+				best = [c]
+		g.apply({"c": "move", "to": best[0]})
+		return
+	if _try_cards(g, rnd, played):
+		return
+	g.apply({"c": "end"})
