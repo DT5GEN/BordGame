@@ -7,6 +7,7 @@ signal restart_game
 
 const Rules = preload("res://scripts/chess/rules.gd")
 const Models = preload("res://scripts/world/models.gd")
+const Fx = preload("res://scripts/chess/fx.gd")
 
 const TIER_COL := [Color("a8612f"), Color("8c9fc0"), Color("f4c430")]
 const SAFE_COL := Color("2fbf8f")
@@ -52,6 +53,30 @@ var card_box: VBoxContainer
 var overlay: ColorRect
 var overlay_box: VBoxContainer
 
+# сеть и зритель
+var net := false
+var spectator := false
+var my_seat := -1
+var _queue: Array = []          # действия, пришедшие по сети, по порядку
+var _last_seq := 0
+var _sent := false              # свой ход отправлен, ждём его обратно от сервера
+var _replaying := false
+var _offline := {}
+var _seats := {}                # cid → место
+# камера
+var fx                          # анимации карт
+var drone := false              # ближний пролёт во время атак (у зрителя)
+var cine := false
+var _cine_eye := Vector3.ZERO
+var _cine_look := Vector3.ZERO
+var _look := Vector3.ZERO
+var yaw := 0.0
+var _shake := 0.0
+var turn_log: Array = []        # что случилось за ход: для зрителя
+var journal: Label
+var journal_title: Label
+var drone_btn: Button
+
 var _press := false
 var _drag := false
 var _press_pos := Vector2.ZERO
@@ -59,6 +84,20 @@ var _touches := {}
 var _pinch := 0.0
 
 func _ready() -> void:
+	net = cfg.get("net", false)
+	spectator = cfg.get("spectator", false)
+	my_seat = int(cfg.get("my_seat", -1))
+	_replaying = cfg.get("replay", false)
+	var used_heroes := {}
+	for i in cfg["players"].size():
+		var pl: Dictionary = cfg["players"][i]
+		_seats[int(pl.get("cid", -1))] = i
+		# одинаковые цвета на поле не различить: второму даём следующий свободный
+		var h := int(pl["hero"])
+		while used_heroes.has(h):
+			h = (h + 1) % DB.heroes.size()
+		used_heroes[h] = true
+		pl["hero"] = h
 	r = Rules.new()
 	var seed_: int = cfg.get("seed", randi() % 1000000)
 	r.setup(cfg["players"], seed_, DB.die_faces(cfg.get("die", "D6")))
@@ -68,7 +107,89 @@ func _ready() -> void:
 	cam_goal = _pos(r.me()["pos"])
 	cam_focus = cam_goal
 	_say("Партия началась. Код поля: %d" % seed_)
-	_show_pass()
+	if "--arenanet" in OS.get_cmdline_user_args():
+		# проверка сети: всем одинаково раздаём атаки и ставим пешки рядом, до первых действий из сети
+		r.players[0]["pos"] = Vector2i(6, 6)
+		r.players[1]["pos"] = Vector2i(8, 6)
+		r.players[0]["hand"] = [25, 36, 39]
+		r.players[1]["hand"] = [27, 45, 60]
+	if not net:
+		_show_pass()
+		return
+	overlay.visible = false
+	waiting = false
+	Net.act.connect(_on_act)
+	Net.status.connect(_on_status)
+	for e in Net.acts_log:
+		_on_act(e)
+	_new_turn()
+	_refresh()
+
+func _exit_tree() -> void:
+	Engine.time_scale = 1.0
+	if not net:
+		return
+	if Net.act.is_connected(_on_act):
+		Net.act.disconnect(_on_act)
+		Net.status.disconnect(_on_status)
+	if r.over:
+		Net.leave()
+	else:
+		Net.pause()      # вышли посреди партии: можно вернуться из окна «По сети»
+
+func _on_status(text: String) -> void:
+	_say(text)
+
+func _on_act(m: Dictionary) -> void:
+	var seq := int(m.get("seq", 0))
+	if seq <= _last_seq:
+		return
+	_last_seq = seq
+	_queue.append(m)
+
+## Мой ли сейчас ход (на одном устройстве — всегда «мой»).
+func _mine() -> bool:
+	return not net or (not spectator and r.cur == my_seat and not _replaying)
+
+## Чью руку и здоровье показывать на этом устройстве.
+func _view() -> int:
+	return my_seat if net and my_seat >= 0 else r.cur
+
+## Берём очередное действие из сети, когда закончилось предыдущее.
+func _pump() -> void:
+	if busy or r.over:
+		return
+	if _queue.is_empty():
+		Engine.time_scale = 1.0
+		if _replaying and Net.caught:
+			_replaying = false
+			_settle()
+			_focus()
+			_refresh()
+		return
+	Engine.time_scale = 2.5 if _queue.size() > 6 and not _replaying else 1.0
+	var m: Dictionary = _queue.pop_front()
+	var a: Dictionary = m["a"]
+	if str(a.get("k", "")) == "presence":
+		var seat: int = _seats.get(int(a["cid"]), -1)
+		if seat >= 0:
+			if bool(a["online"]):
+				_offline.erase(seat)
+			else:
+				_offline[seat] = true
+				_say("%s: пропала связь." % r.players[seat]["name"])
+		_refresh()
+		return
+	var seat2: int = _seats.get(int(m.get("cid", -1)), -1)
+	if seat2 == my_seat:
+		_sent = false
+	var cmd: Dictionary = Rules.decode(a)
+	if cmd.get("c", "") == "skip":
+		if not _offline.has(r.cur):
+			return
+	elif seat2 != r.cur:
+		return
+	await _run(cmd)
 
 # ================================================================ МИР
 func _pos(c: Vector2i) -> Vector3:
@@ -85,6 +206,9 @@ func _build_world() -> void:
 	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
 	we.environment = env
 	add_child(we)
+	fx = Fx.new()
+	add_child(fx)
+	fx.shake.connect(func(power): _shake = maxf(_shake, power))
 	var sun := DirectionalLight3D.new()
 	sun.rotation_degrees = Vector3(-55, 28, 0)
 	sun.light_energy = 0.6
@@ -221,12 +345,28 @@ func _update_tags() -> void:
 		tags[i].text = "%s  ♥%d" % [p["name"], p["hp"]]
 
 func _process(delta: float) -> void:
+	if net:
+		_pump()
 	cam_focus = cam_focus.lerp(cam_goal, minf(delta * 5.0, 1.0))
-	cam.position = cam_focus + Vector3(0, sin(deg_to_rad(50.0)), cos(deg_to_rad(50.0))) * cam_dist
-	cam.look_at(cam_focus + Vector3(0, 0, 0.6))
+	if spectator:
+		yaw += delta * 0.09        # камера зрителя потихоньку кружит вокруг того, кто ходит
+	var pitch := deg_to_rad(50.0)
+	var eye := cam_focus + Vector3(sin(yaw) * cos(pitch), sin(pitch), cos(yaw) * cos(pitch)) * cam_dist
+	var look := cam_focus + Vector3(sin(yaw), 0, cos(yaw)) * 0.6
+	if cine:
+		eye = _cine_eye
+		look = _cine_look
+	var k := 1.0 - exp(-delta * (5.0 if cine else 9.0))
+	cam.position = eye if cam.position == Vector3.ZERO else cam.position.lerp(eye, k)
+	_look = _look.lerp(look, k)
+	cam.look_at(_look)
+	_shake = maxf(0.0, _shake - delta * 0.45)
+	cam.h_offset = randf_range(-_shake, _shake)
+	cam.v_offset = randf_range(-_shake, _shake)
 	# на общем плане имена и здоровье крупнее, чтобы читались
+	var near_k := 0.55 if cine else maxf(1.0, cam_dist / 11.0)
 	for tag in tags:
-		tag.pixel_size = 0.004 * maxf(1.0, cam_dist / 11.0)
+		tag.pixel_size = 0.004 * near_k
 
 # ================================================================ ИНТЕРФЕЙС
 func _build_ui() -> void:
@@ -275,6 +415,14 @@ func _build_ui() -> void:
 	tr.offset_right = -12
 	tr.offset_top = 10
 	root.add_child(tr)
+	if spectator:
+		drone_btn = Style.glass_button(Style.button("", 19, 150))
+		drone_btn.pressed.connect(func():
+			Settings.play("click")
+			drone = not drone
+			_drone_text())
+		tr.add_child(drone_btn)
+		_drone_text()
 	for it in [["Всё поле", _overview], ["К пешке", func(): _focus()], ["?", _show_help], ["Меню", _ask_menu]]:
 		var b := Style.glass_button(Style.button(it[0], 19, 48))
 		b.pressed.connect(it[1])
@@ -313,6 +461,23 @@ func _build_ui() -> void:
 	bv.add_child(sc)
 	hand_box = HBoxContainer.new()
 	sc.add_child(hand_box)
+	if spectator:
+		var jp := PanelContainer.new()
+		jp.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
+		jp.grow_vertical = Control.GROW_DIRECTION_BEGIN
+		jp.offset_left = 12
+		jp.offset_bottom = -10
+		jp.custom_minimum_size.x = 420
+		root.add_child(jp)
+		var jv := VBoxContainer.new()
+		jp.add_child(jv)
+		journal_title = Style.label("", 24, Style.GOLD, Style.font_title)
+		jv.add_child(journal_title)
+		journal = Style.label("", 18, Style.PARCH)
+		journal.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		journal.custom_minimum_size.x = 400
+		jv.add_child(journal)
+		log_lbl.visible = false
 	# описание выбранной карты
 	card_panel = PanelContainer.new()
 	card_panel.set_anchors_preset(Control.PRESET_CENTER_RIGHT)
@@ -373,19 +538,33 @@ func _show_pass() -> void:
 			_refresh()]])
 
 func _show_help() -> void:
-	_overlay("Правила", "Брось кубик и сделай все шаги: можно ходить вперёд и назад, поэтому годятся подсвеченные клетки. Края поля соединены, но через край бить нельзя.\nКарты даются за клетку, где закончился ход: медная — 1, серебряная — 2, золотая — 3. Каждая клетка даёт карты один раз, и только тогда открывается её цвет.\nЗа ход можно атаковать сколько угодно и сыграть ещё одну карту другого вида, до броска или после ходьбы.\nЗащита действует до твоего следующего хода. В сейф-зоне в центре нельзя ни получить урон, ни атаковать.\nПобеждает последний выживший.",
+	_overlay("Правила", "Брось кубик и пройди ровно столько клеток по прямой: вверх, вниз, влево или вправо, без поворотов. Цвет клеток на ход не влияет. Края поля соединены, но через край бить нельзя.\nКарты даются за клетку, где закончился ход: медная — 1, серебряная — 2, золотая — 3. Каждая клетка даёт карты один раз, и только тогда открывается её цвет.\nЗа ход можно атаковать сколько угодно и сыграть ещё одну карту другого вида, до броска или после ходьбы.\nЗащита действует до твоего следующего хода. В сейф-зоне в центре нельзя ни получить урон, ни атаковать.\nПобеждает последний выживший.",
 		[["Понятно", func():
 			overlay.visible = false
 			if waiting:
 				_show_pass()]])
 
 func _ask_menu() -> void:
-	_overlay("Выйти в меню?", "Эта партия не сохранится.", [["Выйти", func(): exit_to_menu.emit()], ["Остаться", func():
+	_overlay("Выйти в меню?", "В сетевую партию можно вернуться из окна «По сети»." if net else "Эта партия не сохранится.", [["Выйти", func(): exit_to_menu.emit()], ["Остаться", func():
 		overlay.visible = false
 		if waiting:
 			_show_pass()]])
 
+func _drone_text() -> void:
+	drone_btn.text = "Дрон: вкл" if drone else "Дрон: выкл"
+
+func _new_turn() -> void:
+	turn_log = []
+	if journal_title:
+		journal_title.text = "Ходит %s" % r.me()["name"]
+		journal.text = ""
+
 func _say(text: String) -> void:
+	if journal:
+		turn_log.append(text)
+		while turn_log.size() > 6:
+			turn_log.pop_front()
+		journal.text = "\n".join(turn_log)
 	log_lines.append(text)
 	while log_lines.size() > 8:
 		log_lines.pop_front()
@@ -407,13 +586,15 @@ func _effects(p: Dictionary) -> String:
 	if st.get("boost", 0) > 0: out.append("атака +%d" % st["boost"])
 	if st.get("double", false): out.append("двойной урон")
 	if st.get("weak", 0) > 0: out.append("проклят: атака −%d" % st["weak"])
+	if p != r.me():
+		return ", ".join(out)
 	if int(r.t["slow"]) > 0: out.append("замедлен на %d" % r.t["slow"])
 	if int(r.t["skip"]) > 0: out.append("не может идти")
 	if not (r.t["grab"] as Dictionary).is_empty(): out.append("схвачен")
 	return ", ".join(out)
 
 func _refresh() -> void:
-	var p: Dictionary = r.me()
+	var p: Dictionary = r.players[_view()]
 	info_lbl.text = "%s  %d/%d" % [p["name"], p["hp"], Rules.MAX_HP]
 	hp_bar.value = p["hp"]
 	fx_lbl.text = _effects(p)
@@ -426,19 +607,21 @@ func _refresh() -> void:
 		rows += "[color=#%s]● %s[/color]  %s\n" % [col, q["name"], state]
 	list_lbl.text = rows.strip_edges()
 	turn_lbl.text = "Ход %d" % r.turn_no
+	if net:
+		turn_lbl.text += "  •  твой ход" if _mine() else "  •  ходит %s" % r.me()["name"]
 	_update_tags()
 	_paint_cells()
-	bottom.visible = not waiting
+	bottom.visible = not waiting and not spectator
 	_refresh_hand()
 	_refresh_actions()
 
 func _refresh_hand() -> void:
 	for c in hand_box.get_children():
 		c.queue_free()
-	var hand: Array = r.me()["hand"]
+	var hand: Array = r.players[_view()]["hand"]
 	for h in hand.size():
 		var card: Dictionary = r.cards[hand[h]]
-		var can: bool = r.why_not(hand[h]) == ""
+		var can: bool = _mine() and r.why_not(hand[h]) == ""
 		var b := Style.button("%s\n%s" % [card["name"], card["group"]], 16, 172)
 		b.custom_minimum_size.y = 78
 		b.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -463,9 +646,16 @@ func _button(text: String, f: Callable) -> Button:
 func _refresh_actions() -> void:
 	for c in actions.get_children():
 		c.queue_free()
-	if waiting or r.over:
+	if waiting or r.over or spectator:
 		return
 	var t: Dictionary = r.t
+	if not _mine() or _sent:
+		_highlight([], Color.WHITE)
+		hint_lbl.text = "Отправляю ход…" if _sent else "Ходит %s. Подожди своей очереди." % r.me()["name"]
+		if _offline.has(r.cur):
+			hint_lbl.text = "%s без связи." % r.me()["name"]
+			_button("Пропустить его ход", func(): Net.send_act({"c": "skip"}))
+		return
 	if sel >= 0:
 		hint_lbl.text = "Выбери цель подсвеченной картой."
 		return
@@ -507,7 +697,7 @@ func _show_card() -> void:
 	if sel < 0:
 		_refresh_actions()
 		return
-	var n: int = r.me()["hand"][sel]
+	var n: int = r.players[_view()]["hand"][sel]
 	var card: Dictionary = r.cards[n]
 	card_box.add_child(Style.label("№%d  %s" % [card["n"], card["group"]], 15, Color(Style.PARCH, 0.7)))
 	var t := Style.label(card["name"], 28, Style.GOLD, Style.font_title)
@@ -518,7 +708,7 @@ func _show_card() -> void:
 	d.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	d.custom_minimum_size.x = 300
 	card_box.add_child(d)
-	var why: String = r.why_not(n)
+	var why: String = r.why_not(n) if _mine() and not _sent else "Сейчас не твой ход"
 	_highlight([], Color.WHITE)
 	if why != "":
 		var w := Style.label(why, 18, Color("ff9a8a"), Style.font_bold)
@@ -577,19 +767,48 @@ func _play(tg: Variant, tg2: Variant = null) -> void:
 func _do(a: Dictionary) -> void:
 	if busy or waiting:
 		return
+	if net:
+		if not _mine() or _sent:
+			return
+		_sent = true
+		Net.send_act(Rules.encode(a))
+		_refresh()
+		return
+	await _run(a)
+
+## Выполнить действие и показать, что произошло.
+func _run(a: Dictionary) -> void:
 	busy = true
 	_highlight([], Color.WHITE)
 	var before: int = r.turn_no
 	var who: int = r.cur
 	if r.apply(a):
-		await _show_events()
+		if _replaying:
+			for e in r.events:
+				if e["e"] == "log":
+					_say(e["text"])
+				elif e["e"] == "turn":
+					_new_turn()
+			r.events.clear()
+		else:
+			await _show_events()
+	cine = false
 	busy = false
 	_settle()
+	_update_tags()
+	var changed: bool = r.turn_no != before or r.cur != who or a.get("c") == "end"
 	if r.over:
 		_finish()
-	elif r.turn_no != before or r.cur != who or a.get("c") == "end":
+	elif changed and not net:
 		_show_pass()
 	else:
+		if changed:
+			sel = -1
+			card_panel.visible = false
+			if not _replaying:
+				_focus()
+				if _mine():
+					Settings.play("chest")
 		_refresh()
 
 func _show_events() -> void:
@@ -598,10 +817,16 @@ func _show_events() -> void:
 	bottom.visible = false
 	for e in ev:
 		match e["e"]:
+			"turn":
+				if net:
+					_new_turn()
+			"roll":
+				if net:
+					_say("%s бросает кубик: %d." % [r.players[e["p"]]["name"], e["roll"]])
 			"log":
 				_say(e["text"])
 			"move":
-				await _walk(e["p"], e["from"], e["to"])
+				await _walk(e["p"], e["from"], e["to"], e["dir"], e["n"])
 			"jump":
 				await _hop(e["p"], e["to"], 0.45)
 			"shove":
@@ -613,7 +838,7 @@ func _show_events() -> void:
 				pawns[e["p"]].emote("hurt")
 				_float(e["p"], "−%d" % e["n"], Color("ff5a4a"))
 				_update_tags()
-				await _wait(0.35)
+				await _wait(0.5 if cine else 0.35)
 			"heal":
 				pawns[e["p"]].emote("happy")
 				_float(e["p"], "+%d" % e["n"], Color("7dff8a"))
@@ -622,13 +847,14 @@ func _show_events() -> void:
 			"block":
 				Settings.play("block")
 				_float(e["p"], "щит!", Color("8fd0ff"))
-				_ring(pawns[e["p"]].position, Color("8fd0ff"), 0.9)
+				fx.ring(pawns[e["p"]].position, Color("8fd0ff"), 0.9)
 				await _wait(0.35)
 			"reward":
 				Settings.play("chest")
+				_paint_cells()
 				pawns[e["p"]].emote("wow")
 				_float(e["p"], "+%d карт" % e["n"], TIER_COL[e["tier"]].lightened(0.3))
-				_ring(_pos(e["cell"]), TIER_COL[e["tier"]].lightened(0.2), 0.9)
+				fx.ring(_pos(e["cell"]), TIER_COL[e["tier"]].lightened(0.2), 0.9)
 				await _wait(0.45)
 			"out":
 				pawns[e["p"]].emote("sad")
@@ -641,16 +867,12 @@ func _show_events() -> void:
 func _wait(s: float) -> void:
 	await get_tree().create_timer(s).timeout
 
-func _walk(i: int, from: Vector2i, to: Vector2i) -> void:
+func _walk(i: int, from: Vector2i, to: Vector2i, way: Vector2i, n: int) -> void:
 	var node: Node3D = pawns[i]
 	var c := from
-	var guard := 0
 	node.walking = true
-	while c != to and guard < 60:
-		guard += 1
-		var dx := posmod(to.x - c.x + Rules.W / 2, Rules.W) - Rules.W / 2
-		var dy := posmod(to.y - c.y + Rules.H / 2, Rules.H) - Rules.H / 2
-		var step := Vector2i(signi(dx), 0) if dx != 0 else Vector2i(0, signi(dy))
+	for k in (n if way != Vector2i.ZERO else 0):
+		var step := way
 		var nxt: Vector2i = Rules.wrap_cell(c + step)
 		if Rules.shot_dist(c, nxt) > 1:
 			node.position = _pos(nxt)      # ушёл за край — появился с другой стороны
@@ -674,12 +896,12 @@ func _hop(i: int, to: Vector2i, dur: float) -> void:
 	cam_goal = b
 	await tw.finished
 
-## Простые эффекты по группам карт; отдельные анимации для каждой карты — следующий этап.
 func _card_effect(e: Dictionary) -> void:
 	var card: Dictionary = r.cards[e["card"]]
-	var me: Node3D = pawns[e["p"]]
-	var col: Color = GROUP_COL[card["group"]].lightened(0.45)
-	_banner(card["name"], col)
+	var n: int = card["n"]
+	var i: int = e["p"]
+	var me: Node3D = pawns[i]
+	_banner(card["name"], GROUP_COL[card["group"]].lightened(0.45))
 	var goals: Array = []
 	var tg: Variant = e["target"]
 	if typeof(tg) == TYPE_INT:
@@ -689,52 +911,92 @@ func _card_effect(e: Dictionary) -> void:
 	elif typeof(tg) == TYPE_VECTOR2I:
 		if card["target"] == "dir":
 			for k in range(1, int(card["range"]) + 1):
-				goals.append(_pos(r.players[e["p"]]["pos"] + tg * k))
+				var c: Vector2i = r.players[i]["pos"] + tg * k
+				if Rules.inb(c):
+					goals.append(_pos(c))
 		elif card["op"] == "hit":
 			goals.append(_pos(tg))
-	me.emote("angry" if card.get("atk", false) else "happy")
-	if goals.is_empty():
-		_ring(me.position, col, 2.6 if card.get("mass", false) else 1.1)
-		Settings.play("magic")
-		await _wait(0.5)
-		return
-	var melee: bool = card["group"] == "Ближняя атака"
-	for g in goals:
-		if melee:
-			var home := me.position
-			var tw := create_tween()
-			tw.tween_property(me, "position", home.lerp(g, 0.6) + Vector3(0, 0.35, 0), 0.14)
-			tw.tween_property(me, "position", home, 0.16)
-			await tw.finished
-		else:
-			var ball := Models.add(self, Models.sphere(0.16, 12), col, me.position + Vector3(0, 0.75, 0), Vector3.ONE, Vector3.ZERO, 2.0, false)
-			var from := ball.position
-			var to: Vector3 = g + Vector3(0, 0.5, 0)
-			var tw2 := create_tween()
-			tw2.tween_method(func(k: float): ball.position = from.lerp(to, k) + Vector3(0, sin(k * PI) * 0.9, 0), 0.0, 1.0, 0.3 if goals.size() < 3 else 0.12)
-			await tw2.finished
-			ball.queue_free()
-		_ring(g, col, 1.6 if card.get("mass", false) else 0.8)
-	await _wait(0.15)
+	elif card["target"] in ["same", "near", "all"]:
+		# удар по всем вокруг: целимся в тех, кого он достаёт
+		for j in r.players.size():
+			if j != i and pawns[j].visible:
+				var d: int = Rules.shot_dist(r.players[i]["pos"], r.players[j]["pos"])
+				if card["target"] == "all" or d <= int(card.get("range", 0)):
+					goals.append(pawns[j].position)
+		if goals.is_empty():
+			goals.append(me.position)
+	var attack: bool = Fx.STYLE.has(n) and not goals.is_empty()
+	me.emote("angry" if attack else "happy")
+	Settings.play("hit" if card["group"] == "Ближняя атака" else "magic")
+	if attack and drone and _queue.size() <= 6:
+		await _drone_shot(n, card, me, goals)
+	else:
+		fx.speed = 1.0
+		await fx.play(n, card["group"], me, goals, card["target"] == "all")
 
-func _ring(at: Vector3, col: Color, size: float) -> void:
-	var m := MeshInstance3D.new()
-	var tm := TorusMesh.new()
-	tm.inner_radius = 0.42
-	tm.outer_radius = 0.5
-	m.mesh = tm
-	var mat := StandardMaterial3D.new()
-	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	mat.albedo_color = col
-	m.material_override = mat
-	m.position = at + Vector3(0, 0.15, 0)
-	m.scale = Vector3(0.2, 0.4, 0.2)
-	add_child(m)
-	var tw := m.create_tween()
-	tw.tween_property(m, "scale", Vector3(size * 1.6, 0.4, size * 1.6), 0.5)
-	tw.parallel().tween_property(mat, "albedo_color:a", 0.0, 0.5)
-	tw.tween_callback(m.queue_free)
+## Пролёт дрона: из-за плеча атакующего, сбоку на замахе и вплотную к цели в момент удара.
+## Камеру только переставляем: партия на других устройствах при этом не останавливается.
+func _drone_shot(n: int, card: Dictionary, me: Node3D, goals: Array) -> void:
+	var a: Vector3 = me.position
+	var b := Vector3.ZERO
+	for g in goals:
+		b += g
+	b /= goals.size()
+	var far: Vector3 = goals[0]
+	var dir := far - a
+	dir.y = 0
+	dir = dir.normalized() if dir.length() > 0.05 else Vector3(0, 0, -1)
+	var side := dir.cross(Vector3.UP).normalized()
+	if side.z < 0.0:
+		side = -side
+	var up := Vector3.UP
+	var dist := a.distance_to(b)
+	cine = true
+	_bars(true)
+	# 1) из-за плеча
+	_cine_eye = a - dir * 1.7 + side * 0.9 + up * 1.35
+	_cine_look = a + dir * 0.8 + up * 0.55
+	await _wait(0.75)
+	# 2) облёт по дуге, пока летит удар
+	var mid := (a + b) * 0.5
+	var wide: bool = card["target"] == "all"
+	var radius := 9.0 if wide else clampf(dist * 0.75 + 1.6, 2.4, 6.5)
+	var height := 4.5 if wide else 0.9 + dist * 0.18
+	var start := atan2(side.x, side.z) - 0.55
+	var orbit := create_tween()
+	orbit.tween_method(func(k: float):
+		var ang := start + k * 1.4
+		_cine_eye = mid + Vector3(sin(ang), 0, cos(ang)) * radius + up * height
+		_cine_look = mid.lerp(b, k * 0.5) + up * 0.5, 0.0, 1.0, 2.2)
+	fx.speed = 1.6
+	await fx.play(n, card["group"], me, goals, wide)
+	orbit.kill()
+	# 3) крупно на цель
+	if not wide:
+		_cine_eye = far + side * 1.5 - dir * 0.7 + up * 1.05
+		_cine_look = far + up * 0.6
+	fx.speed = 1.0
+	await _wait(0.55)
+	_bars(false)
+
+## Кинополосы сверху и снизу на время пролёта.
+func _bars(on: bool) -> void:
+	for c in get_tree().get_nodes_in_group("cine_bar"):
+		c.queue_free()
+	if not on:
+		return
+	for top in [true, false]:
+		var bar := ColorRect.new()
+		bar.color = Color.BLACK
+		bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		bar.set_anchors_preset(Control.PRESET_TOP_WIDE if top else Control.PRESET_BOTTOM_WIDE)
+		if top:
+			bar.offset_bottom = 44
+		else:
+			bar.offset_top = -44
+		bar.add_to_group("cine_bar")
+		ui.add_child(bar)
+		ui.move_child(bar, 0)
 
 func _float(i: int, text: String, col: Color) -> void:
 	var l := Label3D.new()
@@ -768,6 +1030,7 @@ func _finish() -> void:
 	bottom.visible = false
 	Settings.play("victory", 0.0)
 	var w: Dictionary = r.players[r.winner]
+	cine = false
 	DB.last_winner_slot = int(cfg["players"][r.winner].get("slot", r.winner))
 	if w["alive"]:
 		pawns[r.winner].emote("cheer", 30.0)
@@ -775,12 +1038,12 @@ func _finish() -> void:
 	cam_dist = 6.0
 	await _wait(2.0)
 	_overlay("Победа: %s!" % w["name"], "Последний выживший. Ходов в партии: %d." % r.turn_no,
-		[["Ещё раз", func(): restart_game.emit()], ["В меню", func(): exit_to_menu.emit()]])
+		[["В меню", func(): exit_to_menu.emit()]] if net else [["Ещё раз", func(): restart_game.emit()], ["В меню", func(): exit_to_menu.emit()]])
 
 # ================================================================ КАМЕРА И НАЖАТИЯ
 func _focus() -> void:
 	cam_dist = 9.5
-	cam_goal = _pos(r.me()["pos"])
+	cam_goal = _pos(r.players[r.cur]["pos"])
 
 func _overview() -> void:
 	cam_dist = 26.0
@@ -795,7 +1058,7 @@ func _cell_at(sp: Vector2) -> Vector2i:
 	return Vector2i(roundi(hit.x + (Rules.W - 1) * 0.5), roundi(hit.z + (Rules.H - 1) * 0.5))
 
 func _on_tap(sp: Vector2) -> void:
-	if busy or waiting or r.over:
+	if busy or waiting or r.over or not _mine() or _sent:
 		return
 	var c := _cell_at(sp)
 	if not Rules.inb(c):

@@ -46,13 +46,14 @@ func _rules() -> void:
 	check(counts[1] == 85, "серебряных четверть остальных: %d" % counts[1])
 	check(g.deck.filter(func(x): return x >= 90).size() == 10, "ровно 10 редких карт на поле")
 	check(g.tier.size() == 22 * 16 - 4, "сейф-зона без карт")
-	# все шаги обязательны: чётность и дальность
+	# только по прямой и ровно на выпавшее число
 	g.apply({"c": "roll"})
 	var from: Vector2i = g.me()["pos"]
 	var steps: int = g.t["steps"]
 	for c in g.move_targets():
-		var d: int = Rules.walk_dist(from, c)
-		check(d <= steps and (steps - d) % 2 == 0, "клетка хода")
+		check(c.x == from.x or c.y == from.y, "ход по прямой")
+		check(Rules.walk_dist(from, c) == mini(steps, (Rules.W if c.y == from.y else Rules.H) - steps), "ровно на выпавшее")
+	check(g.move_targets().size() == 4, "четыре направления")
 	check(not g.apply({"c": "end"}), "нельзя закончить ход, не сходив")
 	# края соединены для ходьбы, но не для атак
 	check(Rules.walk_dist(Vector2i(0, 0), Vector2i(21, 15)) == 2, "ходьба через край")

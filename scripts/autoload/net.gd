@@ -22,6 +22,7 @@ var room := ""
 var cid := 0
 var token := ""
 var host := false
+var spectator := false        # это устройство только смотрит
 var lobby_data: Dictionary = {}
 var start_data: Dictionary = {}
 var in_game := false
@@ -83,8 +84,10 @@ func create_room(u: String, profile: Dictionary, cfg: Dictionary) -> void:
 	m["cfg"] = cfg
 	connect_and(u, m)
 
-func join_room(u: String, code: String, profile: Dictionary) -> void:
+func join_room(u: String, code: String, profile: Dictionary, watch := false) -> void:
 	var m := profile.duplicate()
+	if watch:
+		m["spec"] = true
 	m["t"] = "join"
 	m["room"] = code.strip_edges().to_upper()
 	connect_and(u, m)
@@ -213,6 +216,11 @@ func _handle(txt: String) -> void:
 			room = str(m["room"])
 			cid = int(m["cid"])
 			token = str(m["token"])
+			spectator = bool(m.get("spec", false))
+			if _first.get("spec", false) and not spectator:
+				leave()      # старый сервер не знает зрителей и посадил бы нас игроком
+				error.emit("На сервере старая версия: для зрителя обновите файл oskolki_server.py")
+				return
 			_save_session()
 			status.emit("Комната %s" % room)
 		"lobby":

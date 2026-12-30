@@ -20,10 +20,11 @@ import time
 
 import websockets
 
-VERSION = 1
+VERSION = 2
 MAX_PLAYERS = 10
+MAX_SPECTATORS = 3           # зрители не играют и не занимают места игроков
 MAX_ROOMS = 100
-MAX_PER_IP = 8               # одновременных соединений с одного адреса (семья дома — это один адрес)
+MAX_PER_IP = 12              # одновременных соединений с одного адреса (семья дома — это один адрес)
 MAX_MSG_PER_SEC = 40         # быстрее живой игры в разы; чаще — отключаем
 FIRST_MSG_TIMEOUT = 10       # столько секунд даём новому соединению назвать комнату
 bans: dict = {}              # адрес -> до какого времени не пускаем
@@ -44,6 +45,7 @@ class Client:
         self.pet = False
         self.team = 0
         self.online = True
+        self.spec = False
 
     def lobby_info(self):
         return {"cid": self.cid, "name": self.name, "hero": self.hero, "ability": self.ability,
@@ -68,7 +70,13 @@ class Room:
 
     def lobby(self):
         return {"t": "lobby", "room": self.code, "host": self.host, "cfg": self.cfg,
-                "players": [c.lobby_info() for c in self.clients.values()]}
+                "players": [c.lobby_info() for c in self.players()], "spectators": len(self.spectators())}
+
+    def players(self):
+        return [c for c in self.clients.values() if not c.spec]
+
+    def spectators(self):
+        return [c for c in self.clients.values() if c.spec]
 
 
 rooms = {}
@@ -180,21 +188,35 @@ async def handle(ws):
                         c = old
                         c.ws = ws
                         c.online = True
-                        await send(c, {"t": "joined", "room": room.code, "cid": c.cid, "token": c.token, "ver": VERSION})
+                        await send(c, {"t": "joined", "room": room.code, "cid": c.cid, "token": c.token, "ver": VERSION, "spec": c.spec})
                         if room.started:
-                            await send(c, {"t": "start", "seed": room.seed, "cfg": room.cfg, "seats": room.seats, "replay": True})
-                            for i in range(0, len(room.log), 50):
-                                await send(c, {"t": "batch", "acts": room.log[i:i + 50]})
-                            await send(c, {"t": "caught_up"})
-                            await broadcast_act(room, {"k": "presence", "cid": c.cid, "online": True}, 0)
+                            await send_history(room, c)
+                            if not c.spec:
+                                await broadcast_act(room, {"k": "presence", "cid": c.cid, "online": True}, 0)
                         else:
                             await broadcast(room, room.lobby())
+                    elif m.get("spec"):
+                        if len(room.spectators()) >= MAX_SPECTATORS:
+                            await ws.send(json.dumps({"t": "err", "msg": "Зрителей уже слишком много"}))
+                            room = None
+                            continue
+                        c = Client(ws, room.next_cid)
+                        room.next_cid += 1
+                        c.spec = True
+                        c.name = "Зритель"
+                        room.clients[c.cid] = c
+                        await send(c, {"t": "joined", "room": room.code, "cid": c.cid, "token": c.token, "ver": VERSION, "spec": True})
+                        if room.started:
+                            await send_history(room, c)
+                        else:
+                            await broadcast(room, room.lobby())
+                        log.info("зритель вошёл в комнату %s", room.code)
                     else:
                         if room.started:
                             await ws.send(json.dumps({"t": "err", "msg": "Игра уже идёт"}))
                             room = None
                             continue
-                        if len(room.clients) >= MAX_PLAYERS:
+                        if len(room.players()) >= MAX_PLAYERS:
                             await ws.send(json.dumps({"t": "err", "msg": "В комнате уже 10 игроков"}))
                             room = None
                             continue
@@ -216,23 +238,23 @@ async def handle(ws):
                 room.cfg = m.get("cfg") or {}
                 await broadcast(room, room.lobby())
             elif t == "start" and c.cid == room.host and not room.started:
-                if len(room.clients) < 2:
+                if len(room.players()) < 2:
                     await send(c, {"t": "err", "msg": "Для игры по сети нужно хотя бы 2 игрока"})
                     continue
                 room.started = True
                 room.seed = random.randint(10000, 99999)
                 room.seats = []
-                for i, x in enumerate(room.clients.values()):
+                for i, x in enumerate(room.players()):
                     s = x.lobby_info()
                     s["slot"] = i
                     room.seats.append(s)
                 await broadcast(room, {"t": "start", "seed": room.seed, "cfg": room.cfg, "seats": room.seats})
                 log.info("комната %s: старт, %d игроков, зерно %d", room.code, len(room.seats), room.seed)
-            elif t == "act" and room.started:
+            elif t == "act" and room.started and not c.spec:
                 a = m.get("a")
                 if isinstance(a, dict):
                     await broadcast_act(room, a, c.cid)
-            elif t == "emote" and room.started:
+            elif t == "emote" and room.started and not c.spec:
                 # быстрая реплика («Я тут!», «Быстрее!»): не часть игры, просто раздаём всем в комнате
                 if time.time() - getattr(c, "last_emote", 0) >= 0.7:
                     c.last_emote = time.time()
@@ -252,13 +274,21 @@ async def handle(ws):
             c.online = False
             if not room.started:
                 room.clients.pop(c.cid, None)
-                if room.host == c.cid and room.clients:
-                    room.host = next(iter(room.clients))
+                if room.host == c.cid and room.players():
+                    room.host = room.players()[0].cid
                 if room.clients:
                     await broadcast(room, room.lobby())
-            else:
+            elif not c.spec:
                 await broadcast_act(room, {"k": "presence", "cid": c.cid, "online": False}, 0)
             log.info("%s отключился от %s", c.name, room.code)
+
+
+async def send_history(room, c):
+    """Тому, кто вошёл в идущую партию (вернулся или пришёл смотреть), — всё с самого начала."""
+    await send(c, {"t": "start", "seed": room.seed, "cfg": room.cfg, "seats": room.seats, "replay": True})
+    for i in range(0, len(room.log), 50):
+        await send(c, {"t": "batch", "acts": room.log[i:i + 50]})
+    await send(c, {"t": "caught_up"})
 
 
 async def broadcast_act(room, a, cid):

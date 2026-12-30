@@ -146,44 +146,44 @@ func _end_turn() -> void:
 
 ## Куда можно поставить пешку после броска: все шаги обязательны, ходить можно туда-обратно,
 ## поэтому годится клетка не дальше числа шагов и той же чётности.
+## Ходят только по прямой (вверх, вниз, влево, вправо) и ровно на выпавшее число. Края поля соединены.
 func move_targets() -> Array:
-	var p := me()
-	var n: int = t["steps"]
-	var from: Vector2i = p["pos"]
+	var from: Vector2i = me()["pos"]
 	var out: Array = []
-	for y in H:
-		for x in W:
-			var c := Vector2i(x, y)
-			var d := walk_dist(from, c)
-			if d > n or (n - d) % 2 != 0:
+	for c in _straight(from, int(t["steps"])):
+		var g: Dictionary = t["grab"]
+		if not g.is_empty():
+			var holder: Dictionary = players[int(g["who"])]
+			if holder["alive"] and walk_dist(holder["pos"], c) > int(g["dist"]):
 				continue
-			var g: Dictionary = t["grab"]
-			if not g.is_empty():
-				var holder: Dictionary = players[int(g["who"])]
-				if holder["alive"] and walk_dist(holder["pos"], c) > int(g["dist"]):
-					continue
-			out.append(c)
+		out.append(c)
 	if out.is_empty():
 		out.append(from)
 	return out
 
+func _straight(from: Vector2i, n: int) -> Array:
+	var out: Array = []
+	for d in DIRS:
+		var c := wrap_cell(from + d * n)
+		if not out.has(c):
+			out.append(c)
+	return out
+
 ## Клетки для дополнительного перемещения (после карт «Рывок», «Двойной прыжок» и т. п.).
+## Тоже только по прямой: прыжок — «до» стольких клеток, остальное — ровно столько.
 func extra_targets() -> Array:
 	if (t["extra"] as Array).is_empty():
 		return []
 	var x: Dictionary = t["extra"][0]
 	var from: Vector2i = me()["pos"]
+	var n := int(x["n"])
+	if x["kind"] != "jump":
+		return _straight(from, n)
 	var out: Array = []
-	if x["kind"] == "dash":
-		for d in DIRS:
-			out.append(wrap_cell(from + d * int(x["n"])))
-	else:
-		for yy in H:
-			for xx in W:
-				var c := Vector2i(xx, yy)
-				var d := walk_dist(from, c)
-				if d >= 1 and d <= int(x["n"]):
-					out.append(c)
+	for k in range(1, n + 1):
+		for c in _straight(from, k):
+			if c != from and not out.has(c):
+				out.append(c)
 	return out
 
 func apply(a: Dictionary) -> bool:
@@ -219,7 +219,12 @@ func apply(a: Dictionary) -> bool:
 			var from: Vector2i = p["pos"]
 			p["pos"] = to
 			t["moved"] = true
-			_ev("move", {"p": cur, "from": from, "to": to})
+			var way := Vector2i.ZERO
+			for d in DIRS:
+				if wrap_cell(from + d * int(t["steps"])) == to:
+					way = d
+					break
+			_ev("move", {"p": cur, "from": from, "to": to, "dir": way, "n": int(t["steps"])})
 			if t["steps"] > 0:
 				_reward(cur)
 			return true
@@ -239,12 +244,43 @@ func apply(a: Dictionary) -> bool:
 			return true
 		"play":
 			return _play(int(a.get("h", -1)), a)
+		"skip":         # ход отсутствующего (связь пропала)
+			_say("%s пропускает ход." % p["name"])
+			_end_turn()
+			return true
 		"end":
 			if not t["moved"]:
 				return false
 			_end_turn()
 			return true
 	return false
+
+## Команда для передачи по сети: JSON не знает клеток и целых чисел.
+static func encode(a: Dictionary) -> Dictionary:
+	var out := {}
+	for k in a:
+		var v: Variant = a[k]
+		out[k] = {"x": v.x, "y": v.y} if typeof(v) == TYPE_VECTOR2I else v
+	return out
+
+static func decode(a: Dictionary) -> Dictionary:
+	var out := {}
+	for k in a:
+		var v: Variant = a[k]
+		if typeof(v) == TYPE_DICTIONARY:
+			out[k] = Vector2i(int(v.get("x", 0)), int(v.get("y", 0)))
+		elif typeof(v) == TYPE_FLOAT:
+			out[k] = int(v)
+		else:
+			out[k] = v
+	return out
+
+## Отпечаток партии: у всех устройств он должен совпадать.
+func digest() -> String:
+	var parts: Array = ["t%d" % turn_no, "c%d" % cur, "rng%d" % rng.state, "u%d" % used.size(), "d%d" % deck.size()]
+	for q in players:
+		parts.append("%d,%d:hp%d:h%d" % [q["pos"].x, q["pos"].y, q["hp"], q["hand"].size()])
+	return "|".join(parts)
 
 func _die() -> int:
 	return int(die_faces[rng.randi_range(0, die_faces.size() - 1)])

@@ -319,7 +319,6 @@ void fragment() {
 			net_lobby.open()
 			net_lobby.rejoin_btn.pressed.emit())
 		v.add_child(rj)
-		shards_only.append(rj)
 	var bh := HBoxContainer.new()
 	v.add_child(bh)
 	var go := Style.button("В путь!", 34, 210)
@@ -340,9 +339,10 @@ void fragment() {
 	bh.add_child(eb)
 	shards_only.append(eb)
 	var nb := Style.button("По сети", 19)
-	nb.pressed.connect(func(): net_lobby.open())
+	nb.pressed.connect(func():
+		net_lobby.mode = mode
+		net_lobby.open())
 	bh.add_child(nb)
-	shards_only.append(nb)
 	var sbn := Style.button("Настройки", 19)
 	sbn.pressed.connect(func(): settings_panel.open())
 	bh.add_child(sbn)

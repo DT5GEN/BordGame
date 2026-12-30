@@ -77,6 +77,8 @@ func _ready() -> void:
 				await get_tree().process_frame
 			print("   result=", res[0])
 		get_tree().quit()
+	elif "--arenanet" in OS.get_cmdline_user_args():
+		_arenanet.call_deferred()
 	elif "--arenatest" in OS.get_cmdline_user_args():
 		_arenatest.call_deferred()
 	elif "--herotest" in OS.get_cmdline_user_args():
@@ -1240,4 +1242,100 @@ func _arenatest() -> void:
 	await _wait(1.5)
 	await _shot("a_board")
 	print("ARENA turns=", turns, " over=", a.r.over)
+	get_tree().quit()
+
+# ------------------------------------------------------------ сеть в «Последнем выжившем»: хост, гость и зритель
+func _arenanet() -> void:
+	var args := OS.get_cmdline_user_args()
+	var role := "guest"
+	for x in ["host", "watch", "late"]:
+		if "--" + x in args:
+			role = x
+	var port := "7781"
+	var secs := 60
+	for a in args:
+		if a.begins_with("--port="):
+			port = a.substr(7)
+		if a.begins_with("--secs="):
+			secs = int(a.substr(7))
+	var url := "ws://127.0.0.1:" + port
+	var code_file := "/tmp/arenanet_code"
+	show_menu()
+	await _wait(0.5)
+	var lobby = current.net_lobby
+	lobby.mode = "survivor"
+	lobby.open()
+	lobby.server_edit.text = "127.0.0.1:" + port
+	lobby.die = "D8"
+	if role == "host":
+		lobby._create()
+		while Net.room == "":
+			await get_tree().process_frame
+		var f := FileAccess.open(code_file, FileAccess.WRITE)
+		f.store_string(Net.room)
+		f.close()
+		# ждём гостя и зрителя
+		while current.get("net_lobby") != null and (Net.lobby_data.get("players", []).size() < 2 or int(Net.lobby_data.get("spectators", 0)) < 1):
+			await get_tree().process_frame
+		await _shot("n_lobby")
+		Net.start_game()
+	else:
+		while not FileAccess.file_exists(code_file):
+			await _wait(0.2)
+		if role == "late":
+			await _wait(14.0)     # зритель пришёл посреди партии
+		lobby.code_edit.text = FileAccess.get_file_as_string(code_file).strip_edges()
+		lobby._join(role != "guest")
+	while current.get("r") == null:
+		await get_tree().process_frame
+	var a = current
+	if role == "watch":
+		a.drone = true
+		a._drone_text()
+	var rnd := RandomNumberGenerator.new()
+	rnd.seed = 11 if role == "host" else 23
+	var t0 := Time.get_ticks_msec()
+	var shots := 0
+	var last := ""
+	var moves := 0
+	while Time.get_ticks_msec() - t0 < secs * 1000 and not a.r.over:
+		await _wait(0.05)
+		if role in ["watch", "late"] and a.cine and shots < 3:
+			await _wait(0.9 + shots * 0.5)
+			shots += 1
+			await _shot("n_%s_drone%d" % [role, shots])
+		if a.busy or a._sent or not a._mine() or not a._queue.is_empty() or moves >= 8 and role != "watch":
+			continue
+		var t: Dictionary = a.r.t
+		var cmd := {}
+		if not (t["choices"] as Array).is_empty():
+			cmd = {"c": "choose", "i": 0}
+		elif not (t["extra"] as Array).is_empty():
+			cmd = {"c": "step", "to": a.r.extra_targets()[0]}
+		else:
+			var hand: Array = a.r.players[a.my_seat]["hand"]
+			if not t["rolled"] or t["moved"]:
+				for h in hand.size():
+					if a.r.why_not(hand[h]) == "" and a.r.cards[hand[h]]["target"] != "two" and a.r.cards[hand[h]].get("atk", false):
+						cmd = {"c": "play", "h": h, "target": a.r.targets(hand[h])[0]}
+						break
+			if cmd.is_empty():
+				if not t["rolled"]:
+					cmd = {"c": "roll"}
+				elif not t["moved"]:
+					var mv: Array = a.r.move_targets()
+					cmd = {"c": "move", "to": mv[rnd.randi_range(0, mv.size() - 1)]}
+				else:
+					cmd = {"c": "end"}
+					moves += 1
+		await _wait(0.4)
+		a._do(cmd)
+	# даём всем доиграть очередь
+	var t1 := Time.get_ticks_msec()
+	while (a.busy or not a._queue.is_empty()) and Time.get_ticks_msec() - t1 < 30000:
+		await _wait(0.2)
+	await _wait(3.0)
+	a.cine = false
+	await _shot("n_%s_end" % role)
+	print("DIGEST ", a.r.digest())
 	get_tree().quit()

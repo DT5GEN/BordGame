@@ -31,6 +31,12 @@ var size_idx := 1
 var die := "D6"
 var team_mode := false
 var rejoin_btn: Button
+var mode := "shards"
+var mode_btns := {}
+var shards_only: Array = []
+var watch_lbl: Label
+var me_row: HBoxContainer
+var hint_lbl: Label
 
 func _ready() -> void:
 	theme = Style.theme
@@ -118,6 +124,10 @@ func _build_enter(parent: VBoxContainer) -> void:
 	var jn := Style.button("Войти", 24, 140)
 	jn.pressed.connect(_join)
 	h2.add_child(jn)
+	var wt := Style.button("Смотреть (зритель)", 22, 240)
+	wt.add_theme_stylebox_override("normal", Style.sb(Color("3a3470"), Style.GOLD, 2, 12, 10))
+	wt.pressed.connect(func(): _join(true))
+	h2.add_child(wt)
 	rejoin_btn = Style.button("Вернуться в начатую игру", 20, 300)
 	rejoin_btn.pressed.connect(func():
 		_set_status("Возвращаюсь в игру…")
@@ -132,10 +142,13 @@ func _build_room(parent: VBoxContainer) -> void:
 	room_title = Style.label("", 34, Style.GOLD, Style.font_title)
 	panel_room.add_child(room_title)
 	panel_room.add_child(Style.label("Скажи друзьям этот код: они нажимают «Войти» и вводят его.", 18, Color(Style.PARCH, 0.8)))
+	watch_lbl = Style.label("", 18, Style.TEAL, Style.font_bold)
+	panel_room.add_child(watch_lbl)
 	players_box = VBoxContainer.new()
 	players_box.add_theme_constant_override("separation", 4)
 	panel_room.add_child(players_box)
 	var me := HBoxContainer.new()
+	me_row = me
 	me.add_theme_constant_override("separation", 10)
 	panel_room.add_child(me)
 	me.add_child(Style.label("Я:", 18, Style.PARCH, Style.font_bold))
@@ -159,10 +172,25 @@ func _build_room(parent: VBoxContainer) -> void:
 	host_box = VBoxContainer.new()
 	host_box.add_theme_constant_override("separation", 6)
 	panel_room.add_child(host_box)
+	var mh := HBoxContainer.new()
+	mh.add_theme_constant_override("separation", 8)
+	host_box.add_child(mh)
+	mh.add_child(Style.label("Режим:", 18, Style.PARCH, Style.font_bold))
+	for it in [["shards", "Осколки Долины"], ["survivor", "Последний выживший"]]:
+		var mb := Style.button(it[1], 17)
+		mb.toggle_mode = true
+		mb.pressed.connect(func():
+			mode = it[0]
+			_mode_ui()
+			_push_cfg())
+		mh.add_child(mb)
+		mode_btns[it[0]] = mb
 	var sz := HBoxContainer.new()
 	sz.add_theme_constant_override("separation", 8)
 	host_box.add_child(sz)
-	sz.add_child(Style.label("Карта:", 18, Style.PARCH, Style.font_bold))
+	var map_lbl := Style.label("Карта:", 18, Style.PARCH, Style.font_bold)
+	sz.add_child(map_lbl)
+	shards_only.append(map_lbl)
 	for i in SIZES.size():
 		var b := Style.button(SIZES[i][0], 17)
 		b.toggle_mode = true
@@ -171,6 +199,7 @@ func _build_room(parent: VBoxContainer) -> void:
 			_push_cfg())
 		sz.add_child(b)
 		size_btns.append(b)
+		shards_only.append(b)
 	sz.add_child(Style.label("  Кубик:", 18, Style.PARCH, Style.font_bold))
 	for d in DB.dice_order:
 		var b2 := Style.button(d, 17)
@@ -194,6 +223,7 @@ func _build_room(parent: VBoxContainer) -> void:
 		camp_on = on
 		_push_cfg())
 	host_box.add_child(camp_cb)
+	shards_only.append(camp_cb)
 	var bh := HBoxContainer.new()
 	bh.add_theme_constant_override("separation", 10)
 	panel_room.add_child(bh)
@@ -209,6 +239,15 @@ func _build_room(parent: VBoxContainer) -> void:
 	bh.add_child(lv)
 
 # ------------------------------------------------------------------ открытие
+func _mode_ui() -> void:
+	for k in mode_btns:
+		mode_btns[k].set_pressed_no_signal(k == mode)
+		mode_btns[k].disabled = not Net.host
+	for c in shards_only:
+		c.visible = mode == "shards"
+	team_cb.visible = mode == "shards"
+	ab_btn.get_meta("room_btn").visible = mode == "shards" and not Net.spectator
+
 func open() -> void:
 	visible = true
 	move_to_front()
@@ -271,7 +310,7 @@ func _upd_profile() -> void:
 		Net.set_profile(_profile())
 
 func _cfg() -> Dictionary:
-	return {"size_idx": size_idx, "die": die, "team_mode": team_mode, "camp": camp_on, "balance": DB.balance_dict()}
+	return {"mode": mode, "size_idx": size_idx, "die": die, "team_mode": team_mode, "camp": camp_on, "balance": DB.balance_dict()}
 
 func _push_cfg() -> void:
 	if Net.host:
@@ -293,7 +332,7 @@ func _create() -> void:
 	_set_status("Создаю комнату…")
 	Net.create_room(u, _profile(), _cfg())
 
-func _join() -> void:
+func _join(watch := false) -> void:
 	var u := _go_url()
 	if u == "":
 		return
@@ -303,7 +342,7 @@ func _join() -> void:
 		return
 	Settings.set_meta("net_name", name_edit.text)
 	_set_status("Вхожу в комнату %s…" % code)
-	Net.join_room(u, code, _profile())
+	Net.join_room(u, code, _profile(), watch)
 
 func _on_error(t: String) -> void:
 	_set_status("⚠ " + t)
@@ -324,6 +363,7 @@ func _on_lobby(d: Dictionary) -> void:
 		team_cb.set_pressed_no_signal(team_mode)
 		camp_on = bool(cfg.get("camp", camp_on))
 		camp_cb.set_pressed_no_signal(camp_on)
+		mode = str(cfg.get("mode", mode))
 	for i in size_btns.size():
 		size_btns[i].set_pressed_no_signal(i == size_idx)
 		size_btns[i].disabled = not Net.host
@@ -332,17 +372,21 @@ func _on_lobby(d: Dictionary) -> void:
 		die_btns[k].disabled = not Net.host
 	team_cb.disabled = not Net.host
 	camp_cb.disabled = not Net.host
-	team_btn.visible = team_mode
+	team_btn.visible = team_mode and mode == "shards"
+	_mode_ui()
+	me_row.visible = not Net.spectator
+	var watchers := int(d.get("spectators", 0))
+	watch_lbl.text = "Ты зритель: ждём, когда игроки начнут." if Net.spectator else ("Зрителей: %d" % watchers if watchers > 0 else "")
 	for c in players_box.get_children():
 		c.queue_free()
 	var host_id := int(d.get("host", -1))
 	for pl in d["players"]:
-		var l := Style.label("%s%s — %s, %s%s" % ["★ " if int(pl["cid"]) == host_id else "", pl["name"], DB.heroes[int(pl["hero"])]["title"], DB.ABILITIES[int(pl["ability"])]["name"], (", " + ["Красные", "Синие"][int(pl["team"])]) if team_mode else ""], 20, Style.PARCH if pl["online"] else Color(Style.PARCH, 0.4), Style.font_bold)
+		var l := Style.label("%s%s — %s, %s%s" % ["★ " if int(pl["cid"]) == host_id else "", pl["name"], DB.heroes[int(pl["hero"])]["title"], DB.ABILITIES[int(pl["ability"])]["name"], (", " + ["Красные", "Синие"][int(pl["team"])]) if team_mode and mode == "shards" else ""], 20, Style.PARCH if pl["online"] else Color(Style.PARCH, 0.4), Style.font_bold)
 		players_box.add_child(l)
-	start_btn.visible = Net.host
+	start_btn.visible = Net.host and not Net.spectator
 	start_btn.disabled = d["players"].size() < 2
 	start_btn.text = "Начать игру!" if d["players"].size() >= 2 else "Ждём друзей…"
-	host_box.visible = true
+	host_box.visible = not Net.spectator
 	if Net.host and cfg.is_empty():
 		_push_cfg()
 
@@ -363,4 +407,13 @@ func _on_started(d: Dictionary) -> void:
 		"seed": int(d["seed"]), "net": true, "my_seat": my, "replay": bool(d.get("replay", false))}
 	if bool(cfg0.get("camp", false)):
 		cfg["camp"] = {"chapter": 0, "scores": [], "wins": []}
+	if str(cfg0.get("mode", "shards")) == "survivor":
+		cfg = {"mode": "survivor", "players": list, "die": str(cfg0.get("die", "D6")), "seed": int(d["seed"]),
+			"net": true, "my_seat": my, "spectator": Net.spectator, "replay": bool(d.get("replay", false))}
+	elif Net.spectator:
+		Net.leave()
+		visible = true
+		_show_enter()
+		_set_status("⚠ Зритель пока работает только в «Последнем выжившем».")
+		return
 	start_requested.emit(cfg)
