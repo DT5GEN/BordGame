@@ -31,7 +31,30 @@ func near(g) -> void:
 	g.players[0]["pos"] = Vector2i(3, 3)
 	g.players[1]["pos"] = Vector2i(4, 3)
 
+func _between() -> void:
+	for it in [[37, 4], [43, 3]]:
+		var g = game(3)
+		g.players[0]["pos"] = Vector2i(5, 5)
+		g.players[1]["pos"] = Vector2i(6, 5)
+		g.players[2]["pos"] = Vector2i(8, 5)
+		var h := give(g, 0, it[0])
+		var n: int = it[0] - 1
+		var mid := Vector2i(7, 5)
+		check(g.targets(n).has(mid), "можно ударить между целями")
+		check(g.is_between(g.cards[n], mid) and not g.is_between(g.cards[n], Vector2i(8, 5)), "что считается «между»")
+		check(not g.targets(n).has(Vector2i(9, 5)), "рядом только с одной целью нельзя")
+		check(g.apply({"c": "play", "h": h, "target": mid}), "удар между")
+		var half := ceili(it[1] / 2.0)
+		check(g.players[1]["hp"] == 20 - half and g.players[2]["hp"] == 20 - half, "каждому половина (№%d)" % it[0])
+	var g2 = game(3)
+	g2.players[0]["pos"] = Vector2i(5, 5)
+	g2.players[1]["pos"] = Vector2i(6, 5)
+	g2.players[2]["pos"] = Vector2i(8, 5)
+	check(play(g2, 37, Vector2i(6, 5)), "прямое попадание")
+	check(g2.players[1]["hp"] == 16 and g2.players[2]["hp"] == 20, "прямое — полный урон по клетке")
+
 func _initialize() -> void:
+	_between()
 	_rules()
 	_bots()
 	print("RULES TEST fails=", fails)

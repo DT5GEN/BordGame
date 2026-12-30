@@ -343,6 +343,14 @@ func _enemies(filter: Callable) -> Array:
 			out.append(j)
 	return out
 
+## Массовая атака в одну клетку («Взрыв», «Ледяной взрыв»): её можно направить между целями.
+func splits(card: Dictionary) -> bool:
+	return card.get("mass", false) and card["target"] == "cell" and not card.has("splash") and not card.has("area")
+
+## Это удар «между целями» (каждой достанется половина)?
+func is_between(card: Dictionary, c: Vector2i) -> bool:
+	return splits(card) and _enemies(func(j): return players[j]["pos"] == c).is_empty() and not area_victims(card, c).is_empty()
+
 ## Кого заденет карта по области: target — клетка или соседняя клетка-направление.
 func area_victims(card: Dictionary, target: Variant) -> Array:
 	var from: Vector2i = me()["pos"]
@@ -356,6 +364,13 @@ func area_victims(card: Dictionary, target: Variant) -> Array:
 			return _enemies(func(_j): return true)
 		"cell":
 			var c: Vector2i = target
+			if splits(card):
+				# прямое попадание — по тем, кто стоит в клетке; пустая клетка между целями — по соседям
+				var direct := _enemies(func(j): return players[j]["pos"] == c)
+				if not direct.is_empty():
+					return direct
+				var beside := _enemies(func(j): return shot_dist(players[j]["pos"], c) == 1)
+				return beside if beside.size() >= 2 else []
 			var area := int(card.get("area", 0))
 			var splash: bool = card.has("splash")
 			return _enemies(func(j):
@@ -709,8 +724,9 @@ func _play_hit(card: Dictionary, tg: Variant, tg2: Variant) -> void:
 			for j in _enemies(func(k): return k != int(tg) and shot_dist(at, players[k]["pos"]) <= 1):
 				victims.append([j, int(card["splash"])])
 		_:
+			var half: bool = card["target"] == "cell" and is_between(card, tg)
 			for j in area_victims(card, tg):
-				var d := dmg
+				var d := ceili(dmg / 2.0) if half else dmg
 				if card["target"] == "cell" and card.has("splash") and players[j]["pos"] != tg:
 					d = int(card["splash"])
 				victims.append([j, d])
