@@ -57,7 +57,14 @@ func _rules() -> void:
 		# туда-обратно тоже можно
 		var next: Vector2i = Rules.wrap_cell(from + Vector2i(1, 0)) if k % 2 == 0 else from
 		check(g.apply({"c": "move", "to": next}), "шаг %d" % k)
-	check(g.t["moved"] and g.t["left"] == 0, "все шаги сделаны")
+	check(not g.t["moved"] and g.t["left"] == 0, "все шаги сделаны, ходьба ещё не закончена")
+	check(g.apply({"c": "back"}) and g.me()["pos"] == from and g.t["left"] == steps, "вернуться на место")
+	check(not g.apply({"c": "back"}), "уже на месте")
+	check(not g.apply({"c": "finish"}), "закончить можно только после всех шагов")
+	for k in steps:
+		g.apply({"c": "move", "to": Rules.wrap_cell(from + Vector2i(1, 0)) if k % 2 == 0 else from})
+	check(g.apply({"c": "finish"}) and g.t["moved"], "закончил ходить")
+	check(not g.apply({"c": "back"}), "после этого не вернуться")
 	check(not g.apply({"c": "move", "to": from}), "лишний шаг нельзя")
 	g = game()
 	g.apply({"c": "roll"})
@@ -137,6 +144,8 @@ func _rules() -> void:
 	var was: int = g.me()["hand"].size()
 	var need: int = int(g.tier.get(to, -1)) + 1
 	g.apply({"c": "move", "to": to})
+	check(g.players[0]["hand"].size() == was, "до кнопки карты не дают")
+	g.apply({"c": "finish"})
 	check(g.players[0]["hand"].size() == was + need, "карты по цвету клетки")
 	check(g.used.get(to, -1) == 0 or need == 0, "клетка помечена")
 
@@ -211,6 +220,9 @@ func _bot_step(g, rnd: RandomNumberGenerator, played: Dictionary) -> void:
 		return
 	if not g.t["moved"]:
 		# бот идёт к ближайшему сопернику
+		if int(g.t["left"]) <= 0:
+			g.apply({"c": "finish"})
+			return
 		var best: Array = []
 		var bd := 999
 		for c in g.move_targets():

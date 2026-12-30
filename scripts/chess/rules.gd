@@ -121,7 +121,7 @@ func _begin_turn() -> void:
 	var st: Dictionary = p["st"]
 	for k in DEF_KEYS:
 		st.erase(k)
-	t = {"rolled": false, "moved": false, "roll": 0, "steps": 0, "left": 0, "extra_walk": false, "choices": [], "other": false,
+	t = {"rolled": false, "moved": false, "roll": 0, "steps": 0, "left": 0, "start": Vector2i.ZERO, "extra_walk": false, "choices": [], "other": false,
 		"bonus": 0, "double": false, "extra": [], "slow": int(st.get("slow", 0)), "skip": int(st.get("skip_move", 0)),
 		"grab": st.get("grab", {})}
 	t["bonus"] = int(st.get("haste", 0))
@@ -219,11 +219,23 @@ func apply(a: Dictionary) -> bool:
 			p["pos"] = to
 			t["left"] = int(t["left"]) - 1
 			_ev("move", {"p": cur, "from": from, "to": to})
-			if t["left"] == 0 or move_targets().is_empty():      # захват не пускает дальше
+			if move_targets().is_empty():      # захват не пускает дальше
 				t["left"] = 0
-				t["moved"] = true
-				if not t["extra_walk"]:
-					_reward(cur)
+			return true
+		"back":         # вернуться туда, откуда начал, и пройти заново
+			if t["moved"] or not t["rolled"] or int(t["left"]) >= int(t["steps"]):
+				return false
+			var here: Vector2i = p["pos"]
+			p["pos"] = t["start"]
+			t["left"] = t["steps"]
+			_ev("jump", {"p": cur, "from": here, "to": p["pos"], "kind": "back"})
+			return true
+		"finish":       # закончить ходить: только тогда даются карты за клетку
+			if t["moved"] or not t["rolled"] or not (t["choices"] as Array).is_empty() or int(t["left"]) > 0:
+				return false
+			t["moved"] = true
+			if not t["extra_walk"]:
+				_reward(cur)
 			return true
 		"step":
 			var to2: Vector2i = a["to"]
@@ -289,6 +301,7 @@ func _set_roll(v: int) -> void:
 		n = 0
 	t["steps"] = n
 	t["left"] = n
+	t["start"] = me()["pos"]
 	_ev("roll", {"p": cur, "roll": v, "steps": n})
 	if n == 0 or move_targets().is_empty():      # замедление или крепкий захват: шагнуть некуда
 		t["moved"] = true
@@ -426,7 +439,7 @@ func why_not(n: int) -> String:
 	elif t["other"]:
 		return "Вторая карта в этот ход уже сыграна"
 	if t["rolled"] and not t["moved"]:
-		return "Сначала сделай все шаги"
+		return "Сначала закончи ходить"
 	if card.get("end_only", false) and not t["moved"]:
 		return "Только после ходьбы"
 	if card.has("need_steps") and (not t["moved"] or int(t["steps"]) < int(card["need_steps"])):
@@ -657,6 +670,7 @@ func _more_steps(n: int) -> void:
 		t["extra_walk"] = true
 		t["steps"] = n
 		t["left"] = n
+		t["start"] = me()["pos"]
 		if move_targets().is_empty():
 			t["moved"] = true
 			t["left"] = 0

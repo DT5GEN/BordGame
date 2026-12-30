@@ -1213,7 +1213,7 @@ func _arenatest() -> void:
 				await _wait(0.3)
 				await _shot("a_reach")
 			var mv: Array = a.r.move_targets()
-			cmd = {"c": "move", "to": mv[rnd.randi_range(0, mv.size() - 1)]}
+			cmd = {"c": "finish"} if int(t["left"]) <= 0 else {"c": "move", "to": mv[rnd.randi_range(0, mv.size() - 1)]}
 		else:
 			var hand: Array = a.r.me()["hand"]
 			var played := false
@@ -1325,7 +1325,7 @@ func _arenanet() -> void:
 					cmd = {"c": "roll"}
 				elif not t["moved"]:
 					var mv: Array = a.r.move_targets()
-					cmd = {"c": "move", "to": mv[rnd.randi_range(0, mv.size() - 1)]}
+					cmd = {"c": "finish"} if int(t["left"]) <= 0 else {"c": "move", "to": mv[rnd.randi_range(0, mv.size() - 1)]}
 				else:
 					cmd = {"c": "end"}
 					moves += 1
