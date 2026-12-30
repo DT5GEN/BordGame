@@ -4,6 +4,7 @@ extends SceneTree
 
 const Rules = preload("res://scripts/chess/rules.gd")
 var fails := 0
+var DB_DICE: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://data/cards.json"))["dice"]
 
 func check(ok: bool, what: String) -> void:
 	if not ok:
@@ -42,9 +43,9 @@ func _rules() -> void:
 	for c in g.tier:
 		counts[g.tier[c]] += 1
 	check(counts[2] == 10, "10 золотых клеток")
-	check(counts[1] == 96, "серебряных четверть остальных: %d" % counts[1])
+	check(counts[1] == 85, "серебряных четверть остальных: %d" % counts[1])
 	check(g.deck.filter(func(x): return x >= 90).size() == 10, "ровно 10 редких карт на поле")
-	check(g.tier.size() == 22 * 18 - 4, "сейф-зона без карт")
+	check(g.tier.size() == 22 * 16 - 4, "сейф-зона без карт")
 	# все шаги обязательны: чётность и дальность
 	g.apply({"c": "roll"})
 	var from: Vector2i = g.me()["pos"]
@@ -54,18 +55,21 @@ func _rules() -> void:
 		check(d <= steps and (steps - d) % 2 == 0, "клетка хода")
 	check(not g.apply({"c": "end"}), "нельзя закончить ход, не сходив")
 	# края соединены для ходьбы, но не для атак
-	check(Rules.walk_dist(Vector2i(0, 0), Vector2i(21, 17)) == 2, "ходьба через край")
-	check(Rules.shot_dist(Vector2i(0, 0), Vector2i(21, 17)) == 38, "через край не бьют")
+	check(Rules.walk_dist(Vector2i(0, 0), Vector2i(21, 15)) == 2, "ходьба через край")
+	check(Rules.shot_dist(Vector2i(0, 0), Vector2i(21, 15)) == 36, "через край не бьют")
 	# атака и ещё одна карта
 	g = game()
 	near(g)
 	check(play(g, 3, 1), "меч")
 	check(g.players[1]["hp"] == 16, "меч: −4")
-	check(not play(g, 3, 1), "вторую атаку нельзя")
+	check(play(g, 1, 1) and g.players[1]["hp"] == 14, "атак сколько угодно")
 	g.players[0]["hp"] = 10
 	check(play(g, 61), "аптечка после атаки")
 	check(g.players[0]["hp"] == 13, "аптечка +3")
-	check(not play(g, 61), "третью карту нельзя")
+	check(not play(g, 61), "вторую неатакующую карту нельзя")
+	for d in DB_DICE:
+		var f: Array = DB_DICE[d]["faces"]
+		check(f.size() == int(str(d).substr(1)) and int(f[0]) == 1 and int(f[-1]) == f.size(), "кубик %s от 1" % d)
 	# нельзя атаковать во время шагов, можно в конце
 	g = game()
 	near(g)

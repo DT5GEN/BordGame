@@ -131,7 +131,7 @@ static func arc(r: float, a0: float, a1: float, th: float, seg: int = 10) -> Arr
 	return m
 
 # ---------------------------------------------------------------- ПЕШКА
-## Шахматная пешка с лицом. Узлы для анимации: Body, Body/Head/Face; ArmR и ArmL — меч и щит,
+## Гладкая шахматная пешка. Узлы для анимации: Body, Body/Head; ArmR и ArmL — меч и щит,
 ## они видны только когда игра их поднимает (бой). LegL и LegR пустые: пешка не шагает, а прыгает.
 static func hero(pr: Dictionary) -> Node3D:
 	var root := Node3D.new()
@@ -161,9 +161,6 @@ static func hero(pr: Dictionary) -> Node3D:
 	head.position = Vector3(0, 0.73, 0)
 	body.add_child(head)
 	add(head, sphere(0.212, 32), c, Vector3.ZERO)
-	_face(head, {"skin": c.to_html(false)}, c.lightened(0.7) if dark_pawn else c)
-	var face: Node3D = head.get_node("Face")
-	face.scale = Vector3.ONE * 0.9
 	for side in [-1, 1]:
 		var arm := Node3D.new()
 		arm.name = "ArmR" if side < 0 else "ArmL"  # пешка смотрит в +Z: правая сторона на −X
@@ -179,73 +176,6 @@ static func hero(pr: Dictionary) -> Node3D:
 	root.set_script(HeroAnim)
 	return root
 
-## Лицо: глаза с веками, брови, румянец и набор ртов под эмоции.
-static func _face(head: Node3D, pr: Dictionary, tone: Color) -> void:
-	var face := Node3D.new()
-	face.name = "Face"
-	head.add_child(face)
-	var dark := Color("23202f")
-	var iris := Color("5a3b22")
-	var light_face := Color(pr["skin"]).get_luminance() >= 0.3
-	var ink := Color("23202f") if light_face else Color("efeaff")   # брови, рот и веки
-	var brow_c := tone.darkened(0.55) if light_face else ink
-	for side in [-1, 1]:
-		var eye := Node3D.new()
-		eye.name = "EyeL" if side < 0 else "EyeR"
-		eye.position = Vector3(0.09 * side, -0.035, 0.196)
-		eye.rotation.y = 0.33 * side
-		face.add_child(eye)
-		var open := Node3D.new()
-		open.name = "Open"
-		eye.add_child(open)
-		dot(open, sphere(0.05, 16), Color("fbfbff"), Vector3.ZERO, Vector3(0.95, 1.2, 0.4))
-		var ball := Node3D.new()
-		ball.name = "Pupil"
-		open.add_child(ball)
-		dot(ball, sphere(0.036, 14), iris, Vector3(0, -0.004, 0.012), Vector3(1.0, 1.18, 0.4))
-		dot(ball, sphere(0.022, 12), dark, Vector3(0, -0.004, 0.02), Vector3(1.0, 1.15, 0.4))
-		dot(ball, sphere(0.012, 8), Color.WHITE, Vector3(0.013, 0.02, 0.028), Vector3(1, 1, 0.5), Vector3.ZERO, 1.6)
-		dot(ball, sphere(0.006, 6), Color.WHITE, Vector3(-0.012, -0.018, 0.027), Vector3(1, 1, 0.5), Vector3.ZERO, 1.2)
-		# ресничка-контур сверху
-		dot(open, arc(0.05, 25.0, 155.0, 0.007), ink, Vector3(0, 0.006, 0.014), Vector3(0.98, 1.2, 1))
-		# закрытый глаз: дуга «радости» и черта «ой»
-		var happy := dot(eye, arc(0.042, 20.0, 160.0, 0.009), ink, Vector3(0, -0.022, 0.016))
-		happy.name = "Happy"
-		happy.visible = false
-		var shut := dot(eye, capsule(0.009, 0.085), ink, Vector3(0, -0.004, 0.016), Vector3.ONE, Vector3(0, 0, 1.5708 + 0.3 * side))
-		shut.name = "Shut"
-		shut.visible = false
-		var brow := Node3D.new()
-		brow.name = "BrowL" if side < 0 else "BrowR"
-		brow.position = Vector3(0.09 * side, 0.04, 0.208)
-		brow.rotation.y = 0.33 * side
-		face.add_child(brow)
-		dot(brow, capsule(0.0105, 0.075), brow_c, Vector3.ZERO, Vector3.ONE, Vector3(0, 0, 1.5708))
-		dot(face, sphere(0.034, 10), Color("ff9f9f"), Vector3(0.142 * side, -0.098, 0.158), Vector3(1, 0.55, 0.35))
-	dot(face, sphere(0.014, 8), Color(pr["skin"]).darkened(0.12), Vector3(0, -0.072, 0.226), Vector3(1, 0.8, 0.6))
-	var mouth := Node3D.new()
-	mouth.name = "Mouth"
-	mouth.position = Vector3(0, -0.128, 0.203)
-	face.add_child(mouth)
-	var lip := Color("7a3b34") if light_face else ink
-	var m1 := dot(mouth, arc(0.045, 215.0, 325.0, 0.0085), lip, Vector3(0, 0.036, 0))
-	m1.name = "Smile"
-	var m2 := Node3D.new()
-	m2.name = "Open"
-	mouth.add_child(m2)
-	dot(m2, sphere(0.04, 14), Color("5a1f24"), Vector3(0, -0.004, -0.006), Vector3(1.05, 0.9, 0.35))
-	dot(m2, sphere(0.024, 10), Color("ff7f8a"), Vector3(0, -0.02, 0.0), Vector3(1.1, 0.6, 0.3))
-	dot(m2, box(Vector3(0.05, 0.012, 0.006)), Color.WHITE, Vector3(0, 0.02, 0.006))
-	var m3 := dot(mouth, arc(0.045, 40.0, 140.0, 0.0085), lip, Vector3(0, -0.05, 0))
-	m3.name = "Frown"
-	var m4 := dot(mouth, capsule(0.008, 0.06), lip, Vector3.ZERO, Vector3.ONE, Vector3(0, 0, 1.5708))
-	m4.name = "Flat"
-	var m5 := dot(mouth, sphere(0.02, 10), Color("5a1f24"), Vector3(0, -0.004, -0.002), Vector3(1, 1.15, 0.35))
-	m5.name = "Oh"
-	for c in mouth.get_children():
-		c.visible = c.name == "Smile"
-
-## Чёлка: три мягких пряди надо лбом.
 # ---------------------------------------------------------------- ПИТОМЕЦ
 static func pet_fox() -> Node3D:
 	var root := Node3D.new()

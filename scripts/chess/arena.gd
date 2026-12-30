@@ -1,5 +1,5 @@
 extends Node3D
-## Экран режима «Последний выживший» на одном устройстве: поле 22×18, пешки, карты в руке.
+## Экран режима «Последний выживший» на одном устройстве: поле 22×16, пешки, карты в руке.
 ## Вся логика — в rules.gd; здесь только показ и ввод.
 
 signal exit_to_menu
@@ -8,8 +8,11 @@ signal restart_game
 const Rules = preload("res://scripts/chess/rules.gd")
 const Models = preload("res://scripts/world/models.gd")
 
-const TIER_COL := [Color("8a5533"), Color("aeb8c9"), Color("f4c430")]
+const TIER_COL := [Color("a8612f"), Color("8c9fc0"), Color("f4c430")]
 const SAFE_COL := Color("2fbf8f")
+const BOARD_WHITE := Color("d8d4c8")   # пока клетку не открыли, поле выглядит шахматной доской
+const BOARD_BLACK := Color("34323b")
+const REACH_COL := Color(0.2, 0.65, 1.0, 0.6)
 const GROUP_COL := {"Ближняя атака": Color("9c3b2e"), "Дальняя атака": Color("a0621f"), "Массовая атака": Color("8a2f66"),
 	"Заклинание": Color("4b3a9e"), "Лечение": Color("2f7a45"), "Защита": Color("2b5d8a"), "Передвижение": Color("5d6b1f"), "Редкая": Color("9a7a10")}
 const DIR_NAMES := {Vector2i(1, 0): "Вправо →", Vector2i(-1, 0): "← Влево", Vector2i(0, 1): "Вниз ↓", Vector2i(0, -1): "Вверх ↑"}
@@ -20,6 +23,7 @@ var pawns: Array = []
 var tags: Array = []
 var cells_mm: MultiMesh
 var hl_mm: MultiMesh
+var owner_mm: MultiMesh                 # метка игрока на открытой клетке
 var cam: Camera3D
 var cam_focus := Vector3.ZERO
 var cam_goal := Vector3.ZERO
@@ -93,6 +97,13 @@ func _build_world() -> void:
 		for x in Rules.W:
 			cells_mm.set_instance_transform(y * Rules.W + x, Transform3D(Basis(), _pos(Vector2i(x, y)) + Vector3(0, -0.07, 0)))
 	hl_mm = _multi(Models.box(Vector3(0.8, 0.02, 0.8)), Rules.W * Rules.H, true)
+	var dot_mesh := CylinderMesh.new()
+	dot_mesh.top_radius = 0.17
+	dot_mesh.bottom_radius = 0.17
+	dot_mesh.height = 0.02
+	owner_mm = _multi(dot_mesh, Rules.W * Rules.H, false)
+	for i in Rules.W * Rules.H:
+		owner_mm.set_instance_transform(i, Transform3D(Basis().scaled(Vector3.ZERO), Vector3.ZERO))
 	_paint_cells()
 	var sl := Label3D.new()
 	sl.text = "СЕЙФ-ЗОНА"
@@ -163,15 +174,16 @@ func _paint_cells() -> void:
 	for y in Rules.H:
 		for x in Rules.W:
 			var c := Vector2i(x, y)
-			var col: Color = SAFE_COL
-			if r.tier.has(c):
+			var i := y * Rules.W + x
+			var col: Color = BOARD_WHITE if (x + y) % 2 == 0 else BOARD_BLACK
+			if Rules.in_safe(c):
+				col = SAFE_COL if (x + y) % 2 == 0 else SAFE_COL.darkened(0.16)
+			elif r.used.has(c):
+				# клетка открылась: видно медь, серебро или золото и кто на ней был
 				col = TIER_COL[r.tier[c]]
-				if r.used.has(c):
-					# забранная клетка «горит» цветом того, кто на ней был
-					col = DB.pawn_color(r.players[r.used[c]]["hero"]).lerp(col, 0.25)
-			if (x + y) % 2 == 1:
-				col = col.darkened(0.16)
-			cells_mm.set_instance_color(y * Rules.W + x, col)
+				owner_mm.set_instance_transform(i, Transform3D(Basis(), _pos(c) + Vector3(0, 0.012, 0)))
+				owner_mm.set_instance_color(i, DB.pawn_color(r.players[r.used[c]]["hero"]))
+			cells_mm.set_instance_color(i, col)
 
 func _highlight(cells: Array, col: Color) -> void:
 	for c in lit:
@@ -361,7 +373,7 @@ func _show_pass() -> void:
 			_refresh()]])
 
 func _show_help() -> void:
-	_overlay("Правила", "Брось кубик и сделай все шаги: можно ходить вперёд и назад, поэтому годятся подсвеченные клетки. Края поля соединены, но через край бить нельзя.\nКарты даются за клетку, где закончился ход: медная — 1, серебряная — 2, золотая — 3. Каждая клетка даёт карты один раз.\nЗа ход — одна атака и ещё одна карта, до броска или после ходьбы.\nЗащита действует до твоего следующего хода. В сейф-зоне в центре нельзя ни получить урон, ни атаковать.\nПобеждает последний выживший.",
+	_overlay("Правила", "Брось кубик и сделай все шаги: можно ходить вперёд и назад, поэтому годятся подсвеченные клетки. Края поля соединены, но через край бить нельзя.\nКарты даются за клетку, где закончился ход: медная — 1, серебряная — 2, золотая — 3. Каждая клетка даёт карты один раз, и только тогда открывается её цвет.\nЗа ход можно атаковать сколько угодно и сыграть ещё одну карту другого вида, до броска или после ходьбы.\nЗащита действует до твоего следующего хода. В сейф-зоне в центре нельзя ни получить урон, ни атаковать.\nПобеждает последний выживший.",
 		[["Понятно", func():
 			overlay.visible = false
 			if waiting:
@@ -473,7 +485,7 @@ func _refresh_actions() -> void:
 			_do({"c": "roll"}))
 	elif not t["moved"]:
 		hint_lbl.text = "Выпало %d, шагов: %d. Нажми на подсвеченную клетку." % [t["roll"], t["steps"]]
-		_highlight(r.move_targets(), Color(1, 1, 1, 0.45))
+		_highlight(r.move_targets(), REACH_COL)
 	else:
 		hint_lbl.text = "Можно сыграть карту и закончить ход."
 		_button("Закончить ход", func(): _do({"c": "end"}))
@@ -856,7 +868,7 @@ func _unhandled_input(e: InputEvent) -> void:
 			var k := cam_dist * 0.0014
 			cam_goal -= Vector3(e.relative.x * k, 0, e.relative.y * k * 1.2)
 			cam_goal.x = clampf(cam_goal.x, -12.0, 12.0)
-			cam_goal.z = clampf(cam_goal.z, -10.0, 10.0)
+			cam_goal.z = clampf(cam_goal.z, -9.0, 9.0)
 			cam_focus = cam_goal
 	elif e is InputEventMagnifyGesture:
 		_zoom(1.0 / e.factor)

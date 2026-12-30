@@ -4,20 +4,20 @@ extends RefCounted
 ## поэтому одинаковые команды на разных устройствах дают одинаковую партию (пригодится для сети).
 
 const W := 22
-const H := 18
+const H := 16
 const MAX_HP := 20
 const START_HAND := 3
 const GOLD_CELLS := 10
-const SAFE := [Vector2i(10, 8), Vector2i(11, 8), Vector2i(10, 9), Vector2i(11, 9)]
+const SAFE := [Vector2i(10, 7), Vector2i(11, 7), Vector2i(10, 8), Vector2i(11, 8)]
 const DIRS := [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]
-const STARTS := [Vector2i(1, 1), Vector2i(20, 16), Vector2i(20, 1), Vector2i(1, 16), Vector2i(10, 1),
-	Vector2i(11, 16), Vector2i(1, 9), Vector2i(20, 8), Vector2i(6, 4), Vector2i(15, 13)]
+const STARTS := [Vector2i(1, 1), Vector2i(20, 14), Vector2i(20, 1), Vector2i(1, 14), Vector2i(10, 1),
+	Vector2i(11, 14), Vector2i(1, 8), Vector2i(20, 7), Vector2i(6, 4), Vector2i(15, 11)]
 ## Защита, которая действует только до начала своего следующего хода.
 const DEF_KEYS := ["invis", "pool", "cancel", "iron", "stance", "dome", "intercept", "thorns", "reflect", "chance", "laststand"]
 
 var cards: Array = []          # описания карт, индекс = номер − 1
 var rng := RandomNumberGenerator.new()
-var die_faces: Array = [4, 5, 5, 6, 6, 7]
+var die_faces: Array = [1, 2, 3, 4, 5, 6]
 var players: Array = []
 var cur := 0
 var turn_no := 1
@@ -121,7 +121,7 @@ func _begin_turn() -> void:
 	var st: Dictionary = p["st"]
 	for k in DEF_KEYS:
 		st.erase(k)
-	t = {"rolled": false, "moved": false, "roll": 0, "steps": 0, "choices": [], "atk": false, "other": false,
+	t = {"rolled": false, "moved": false, "roll": 0, "steps": 0, "choices": [], "other": false,
 		"bonus": 0, "double": false, "extra": [], "slow": int(st.get("slow", 0)), "skip": int(st.get("skip_move", 0)),
 		"grab": st.get("grab", {})}
 	t["bonus"] = int(st.get("haste", 0))
@@ -386,8 +386,6 @@ func why_not(n: int) -> String:
 	if not (t["choices"] as Array).is_empty():
 		return "Сначала выбери бросок"
 	if hostile(card):
-		if t["atk"]:
-			return "Атака в этот ход уже была"
 		if in_safe(p["pos"]):
 			return "Из сейф-зоны атаковать нельзя"
 	elif t["other"]:
@@ -545,7 +543,8 @@ func _play(h: int, a: Dictionary) -> bool:
 	p["hand"].remove_at(h)
 	if card.get("once", false):
 		p["once"][n] = true
-	t["atk" if hostile(card) else "other"] = true
+	if not hostile(card):
+		t["other"] = true      # атак за ход сколько угодно, остальная карта одна
 	if card.get("stay", false):
 		t["moved"] = true
 		t["rolled"] = true
