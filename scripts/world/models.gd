@@ -173,8 +173,57 @@ static func hero(pr: Dictionary) -> Node3D:
 		else:
 			add(arm, cyl(0.135, 0.135, 0.03, 24), Color("9a6a36"), Vector3(0.03, -0.17, 0.02), Vector3.ONE, Vector3(0, 0, 1.5708))
 			add(arm, sphere(0.042, 10), Color("e8c36a"), Vector3(0.05, -0.17, 0.02), Vector3(0.5, 1, 1), Vector3.ZERO, 0.0, false)
+	match int(pr.get("skin", 0)):
+		1: _skin_neon(body, head, c)
+		2: _skin_newyear(body, head)
 	root.set_script(HeroAnim)
 	return root
+
+static func _glow(col: Color) -> StandardMaterial3D:
+	var m := StandardMaterial3D.new()
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	m.albedo_color = col
+	return m
+
+static func _ring_mesh(parent: Node3D, radius: float, thick: float, col: Color, at: Vector3) -> void:
+	var tm := TorusMesh.new()
+	tm.inner_radius = radius - thick
+	tm.outer_radius = radius + thick
+	var mi := MeshInstance3D.new()
+	mi.mesh = tm
+	mi.material_override = _glow(col)
+	mi.position = at
+	parent.add_child(mi)
+
+## Неоновая пешка: тёмное тело и яркие светящиеся полосы своего цвета.
+static func _skin_neon(body: Node3D, head: Node3D, c: Color) -> void:
+	var bright := Color.from_hsv(c.h, maxf(c.s, 0.75) if c.s > 0.12 else c.s, 1.0)
+	var dark := bright.darkened(0.82)
+	for n in body.find_children("*", "MeshInstance3D", true, false):
+		(n as MeshInstance3D).material_override = mat(dark, 0.3)
+	for it in [[0.262, 0.018, 0.04], [0.215, 0.014, 0.11], [0.13, 0.013, 0.31], [0.17, 0.018, 0.5]]:
+		_ring_mesh(body, it[0], it[1], bright, Vector3(0, it[2], 0))
+	_ring_mesh(head, 0.214, 0.014, bright, Vector3.ZERO)
+	_ring_mesh(head, 0.11, 0.012, bright, Vector3(0, 0.185, 0))
+
+## Новогодняя пешка: колпак Деда Мороза, гирлянда и снег у подставки.
+static func _skin_newyear(body: Node3D, head: Node3D) -> void:
+	var hat := Node3D.new()
+	hat.position = Vector3(0, 0.15, -0.01)
+	hat.rotation = Vector3(-0.12, 0, 0.18)
+	head.add_child(hat)
+	add(hat, cyl(0.02, 0.155, 0.3, 24), Color("d8262f"), Vector3(0, 0.16, 0))
+	add(hat, cyl(0.175, 0.175, 0.06, 24), Color("f7f7ff"), Vector3(0, 0.02, 0))
+	add(hat, sphere(0.055, 14), Color("f7f7ff"), Vector3(0, 0.33, 0))
+	var colors := [Color("ff3b3b"), Color("ffd83b"), Color("3bff6a"), Color("3bb6ff")]
+	for i in 12:
+		var a := TAU * i / 12.0
+		var bulb := MeshInstance3D.new()
+		bulb.mesh = sphere(0.028, 8)
+		bulb.material_override = _glow(colors[i % colors.size()])
+		bulb.position = Vector3(cos(a) * 0.185, 0.495 + sin(a * 3.0) * 0.022, sin(a) * 0.185)
+		body.add_child(bulb)
+	_ring_mesh(body, 0.245, 0.03, Color("eef4ff"), Vector3(0, 0.072, 0))
 
 # ---------------------------------------------------------------- ПИТОМЕЦ
 static func pet_fox() -> Node3D:

@@ -34,6 +34,30 @@ var heroes: Array = [
 	{"name": "Арсен", "title": "Чёрная пешка", "color": "34313f"},
 ]
 
+const BASE_HEROES := 10                       # столько обычных цветов; дальше — придуманные игроками
+const SKINS: Array = ["Обычный", "Неоновый", "Новогодний"]
+const MAPS: Array = [["classic", "Шахматы"], ["newyear", "Новогодняя"], ["neon", "Неоновая"]]
+var _looks := {}
+
+## Номер облика пешки: обычный цвет или свой цвет и скин. Только внешний вид, на правила не влияет.
+func look(hero: int, color: String = "", skin: int = 0) -> int:
+	var base := posmod(hero, BASE_HEROES)
+	skin = clampi(skin, 0, SKINS.size() - 1)
+	if color != "" and not Color.html_is_valid(color):
+		color = ""
+	if color == "" and skin == 0:
+		return base
+	var key := "%d|%s|%d" % [base, color, skin]
+	if not _looks.has(key):
+		var pr: Dictionary = heroes[base].duplicate()
+		if color != "":
+			pr["color"] = color
+			pr["title"] = "Своя пешка"
+		pr["skin"] = skin
+		_looks[key] = heroes.size()
+		heroes.append(pr)
+	return _looks[key]
+
 ## Способности на выбор при старте.
 const ABILITIES: Array = [
 	{"id": "eye", "name": "Зоркий глаз", "text": "+1 к обзору: видишь соперников, зверей и осколки дальше"},

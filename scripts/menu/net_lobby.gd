@@ -31,6 +31,14 @@ var size_idx := 1
 var die := "D6"
 var team_mode := false
 var rejoin_btn: Button
+const LookPicker = preload("res://scripts/ui/look_picker.gd")
+
+var color_hex := ""
+var skin := 0
+var skin_btns: Array = []
+var map := "classic"
+var map_btns := {}
+var map_row: HBoxContainer
 var mode := "shards"
 var mode_btns := {}
 var shards_only: Array = []
@@ -93,9 +101,11 @@ func _build_enter(parent: VBoxContainer) -> void:
 	h1.add_child(name_edit)
 	hero_btn = Style.button("", 18, 220)
 	hero_btn.pressed.connect(func():
-		hero = (hero + 1) % DB.heroes.size()
+		hero = (hero + 1) % DB.BASE_HEROES
+		color_hex = ""
 		_upd_profile())
 	h1.add_child(hero_btn)
+	_look_buttons(h1)
 	ab_btn = Style.button("", 18, 260)
 	ab_btn.pressed.connect(func():
 		ability = (ability + 1) % DB.ABILITIES.size()
@@ -154,9 +164,11 @@ func _build_room(parent: VBoxContainer) -> void:
 	me.add_child(Style.label("Я:", 18, Style.PARCH, Style.font_bold))
 	var hb := Style.button("", 17, 200)
 	hb.pressed.connect(func():
-		hero = (hero + 1) % DB.heroes.size()
+		hero = (hero + 1) % DB.BASE_HEROES
+		color_hex = ""
 		_upd_profile())
 	me.add_child(hb)
+	_look_buttons(me)
 	var ab2 := Style.button("", 17, 250)
 	ab2.pressed.connect(func():
 		ability = (ability + 1) % DB.ABILITIES.size()
@@ -185,6 +197,19 @@ func _build_room(parent: VBoxContainer) -> void:
 			_push_cfg())
 		mh.add_child(mb)
 		mode_btns[it[0]] = mb
+	map_row = HBoxContainer.new()
+	map_row.add_theme_constant_override("separation", 8)
+	host_box.add_child(map_row)
+	map_row.add_child(Style.label("Поле:", 18, Style.PARCH, Style.font_bold))
+	for it in DB.MAPS:
+		var pb := Style.button(it[1], 17)
+		pb.toggle_mode = true
+		pb.pressed.connect(func():
+			map = it[0]
+			_mode_ui()
+			_push_cfg())
+		map_row.add_child(pb)
+		map_btns[it[0]] = pb
 	var sz := HBoxContainer.new()
 	sz.add_theme_constant_override("separation", 8)
 	host_box.add_child(sz)
@@ -239,7 +264,26 @@ func _build_room(parent: VBoxContainer) -> void:
 	bh.add_child(lv)
 
 # ------------------------------------------------------------------ открытие
+func _look_buttons(row: HBoxContainer) -> void:
+	var cb := Style.button("Цвет…", 17)
+	cb.pressed.connect(func():
+		var now := Color(color_hex) if color_hex != "" else DB.pawn_color(hero)
+		LookPicker.open(self, now, func(hex):
+			color_hex = hex
+			_upd_profile()))
+	row.add_child(cb)
+	var sb := Style.button("", 17)
+	sb.pressed.connect(func():
+		skin = (skin + 1) % DB.SKINS.size()
+		_upd_profile())
+	row.add_child(sb)
+	skin_btns.append(sb)
+
 func _mode_ui() -> void:
+	map_row.visible = mode == "survivor"
+	for m in map_btns:
+		map_btns[m].set_pressed_no_signal(m == map)
+		map_btns[m].disabled = not Net.host
 	for k in mode_btns:
 		mode_btns[k].set_pressed_no_signal(k == mode)
 		mode_btns[k].disabled = not Net.host
@@ -296,10 +340,12 @@ func _profile() -> Dictionary:
 	var nm := name_edit.text.strip_edges()
 	if nm == "":
 		nm = DB.heroes[hero]["name"]
-	return {"name": nm, "hero": hero, "ability": ability, "team": team}
+	return {"name": nm, "hero": hero, "color": color_hex, "skin": skin, "ability": ability, "team": team}
 
 func _upd_profile() -> void:
-	var hn: String = DB.heroes[hero]["title"]
+	var hn: String = "Своя пешка" if color_hex != "" else DB.heroes[hero]["title"]
+	for sbtn in skin_btns:
+		sbtn.text = "Скин: " + DB.SKINS[skin]
 	var an: String = DB.ABILITIES[ability]["name"]
 	for b in [hero_btn, hero_btn.get_meta("room_btn")]:
 		b.text = hn
@@ -310,7 +356,7 @@ func _upd_profile() -> void:
 		Net.set_profile(_profile())
 
 func _cfg() -> Dictionary:
-	return {"mode": mode, "size_idx": size_idx, "die": die, "team_mode": team_mode, "camp": camp_on, "balance": DB.balance_dict()}
+	return {"mode": mode, "map": map, "size_idx": size_idx, "die": die, "team_mode": team_mode, "camp": camp_on, "balance": DB.balance_dict()}
 
 func _push_cfg() -> void:
 	if Net.host:
@@ -364,6 +410,7 @@ func _on_lobby(d: Dictionary) -> void:
 		camp_on = bool(cfg.get("camp", camp_on))
 		camp_cb.set_pressed_no_signal(camp_on)
 		mode = str(cfg.get("mode", mode))
+		map = str(cfg.get("map", map))
 	for i in size_btns.size():
 		size_btns[i].set_pressed_no_signal(i == size_idx)
 		size_btns[i].disabled = not Net.host
@@ -401,14 +448,14 @@ func _on_started(d: Dictionary) -> void:
 		var s: Dictionary = d["seats"][i]
 		if int(s["cid"]) == Net.cid:
 			my = i
-		list.append({"name": s["name"], "hero": int(s["hero"]), "pet": false, "slot": i, "team": int(s["team"]), "ability": int(s["ability"]), "cid": int(s["cid"])})
+		list.append({"name": s["name"], "hero": DB.look(int(s["hero"]), str(s.get("color", "")), int(s.get("skin", 0))), "pet": false, "slot": i, "team": int(s["team"]), "ability": int(s["ability"]), "cid": int(s["cid"])})
 	var cfg := {"players": list, "size": SIZES[clampi(int(cfg0.get("size_idx", 1)), 0, SIZES.size() - 1)][1],
 		"show_rules": false, "team_mode": bool(cfg0.get("team_mode", false)), "die": str(cfg0.get("die", "D6")),
 		"seed": int(d["seed"]), "net": true, "my_seat": my, "replay": bool(d.get("replay", false))}
 	if bool(cfg0.get("camp", false)):
 		cfg["camp"] = {"chapter": 0, "scores": [], "wins": []}
 	if str(cfg0.get("mode", "shards")) == "survivor":
-		cfg = {"mode": "survivor", "players": list, "die": str(cfg0.get("die", "D6")), "seed": int(d["seed"]),
+		cfg = {"mode": "survivor", "map": str(cfg0.get("map", "classic")), "players": list, "die": str(cfg0.get("die", "D6")), "seed": int(d["seed"]),
 			"net": true, "my_seat": my, "spectator": Net.spectator, "replay": bool(d.get("replay", false))}
 	elif Net.spectator:
 		Net.leave()

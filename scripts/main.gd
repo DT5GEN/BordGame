@@ -77,6 +77,8 @@ func _ready() -> void:
 				await get_tree().process_frame
 			print("   result=", res[0])
 		get_tree().quit()
+	elif "--looktest" in OS.get_cmdline_user_args():
+		_looktest.call_deferred()
 	elif "--arenanet" in OS.get_cmdline_user_args():
 		_arenanet.call_deferred()
 	elif "--arenatest" in OS.get_cmdline_user_args():
@@ -1268,6 +1270,10 @@ func _arenanet() -> void:
 	lobby.open()
 	lobby.server_edit.text = "127.0.0.1:" + port
 	lobby.die = "D8"
+	lobby.map = "neon"
+	if role == "guest":
+		lobby.color_hex = "ff00aa"
+		lobby.skin = 2
 	if role == "host":
 		lobby._create()
 		while Net.room == "":
@@ -1339,4 +1345,49 @@ func _arenanet() -> void:
 	a.cine = false
 	await _shot("n_%s_end" % role)
 	print("DIGEST ", a.r.digest())
+	get_tree().quit()
+
+# ------------------------------------------------------------ поля, скины и свой цвет
+func _looktest() -> void:
+	show_menu()
+	await _wait(0.6)
+	current.mode = "survivor"
+	current.count = 4
+	current.slots[0]["skin"] = 1
+	current.slots[0]["color"] = "22ddff"
+	current.slots[1]["skin"] = 2
+	current.slots[2]["skin"] = 1
+	current.map = "newyear"
+	current._refresh()
+	await _wait(0.6)
+	await _shot("l_menu")
+	current.color_btn.pressed.emit()
+	await _wait(0.6)
+	await _shot("l_picker")
+	for it in DB.MAPS:
+		var list: Array = []
+		for i in 4:
+			var skin: int = [1, 2, 1, 0][i]
+			list.append({"name": "Бот%d" % (i + 1), "hero": DB.look(i, "22ddff" if i == 0 else "", skin), "slot": i})
+		start_game({"mode": "survivor", "map": it[0], "players": list, "die": "D6", "seed": 5})
+		await _wait(0.5)
+		var a = current
+		a.overlay.visible = false
+		a.waiting = false
+		for i in 4:
+			a.r.players[i]["pos"] = Vector2i(8 + i, 5)
+		for c in [Vector2i(9, 6), Vector2i(10, 6), Vector2i(11, 5)]:
+			a.r.used[c] = 0
+		a._paint_cells()
+		a._settle()
+		a._focus()
+		a.cam_goal = a._pos(Vector2i(9, 5))
+		a.cam_dist = 6.0
+		a._refresh()
+		a._do({"c": "roll"})
+		await _wait(1.6)
+		await _shot("l_%s_near" % it[0])
+		a._overview()
+		await _wait(1.5)
+		await _shot("l_%s_far" % it[0])
 	get_tree().quit()

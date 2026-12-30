@@ -17,6 +17,13 @@ const SIZES := [
 ]
 
 var slots: Array = []
+const LookPicker = preload("res://scripts/ui/look_picker.gd")
+
+var map := "classic"
+var map_btns := {}
+var map_row: HBoxContainer
+var skin_btn: Button
+var color_btn: Button
 var count := 2
 var mode := "shards"          # "shards" — Осколки Долины, "survivor" — Последний выживший
 var mode_btns := {}
@@ -53,17 +60,19 @@ func _ready() -> void:
 	get_viewport().size_changed.connect(func(): size = get_viewport_rect().size)
 	var used := []
 	for i in 10:
-		var h := i % DB.heroes.size()
-		slots.append({"name": DB.heroes[h]["name"], "hero": h, "pet": false, "team": i % 2, "ability": i % DB.ABILITIES.size()})
+		var h := i % DB.BASE_HEROES
+		slots.append({"name": DB.heroes[h]["name"], "hero": h, "color": "", "skin": 0, "pet": false, "team": i % 2, "ability": i % DB.ABILITIES.size()})
 	var lc: Dictionary = DB.last_config
 	if not lc.is_empty():
 		var lp: Array = lc["players"]
 		count = lp.size()
 		for i in lp.size():
-			slots[i] = {"name": lp[i]["name"], "hero": lp[i]["hero"], "pet": i == DB.last_winner_slot, "team": int(lp[i].get("team", i % 2)), "ability": int(lp[i].get("ability", i % DB.ABILITIES.size()))}
+			slots[i] = {"name": lp[i]["name"], "hero": int(lp[i].get("base", posmod(int(lp[i]["hero"]), DB.BASE_HEROES))),
+				"color": str(lp[i].get("color", "")), "skin": int(lp[i].get("skin", 0)), "pet": i == DB.last_winner_slot, "team": int(lp[i].get("team", i % 2)), "ability": int(lp[i].get("ability", i % DB.ABILITIES.size()))}
 		team_mode = lc.get("team_mode", false)
 		mode = lc.get("mode", "shards")
 		die = lc.get("die", "D6")
+		map = lc.get("map", "classic")
 		for i in SIZES.size():
 			if SIZES[i][1] == lc["size"]:
 				size_idx = i
@@ -151,7 +160,7 @@ void fragment() {
 	pinfo.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
 	pinfo.anchor_left = 0.68
 	pinfo.anchor_top = 1.0
-	pinfo.offset_top = -252
+	pinfo.offset_top = -300
 	pinfo.offset_bottom = -30
 	pinfo.offset_right = -8
 	pinfo.alignment = BoxContainer.ALIGNMENT_CENTER
@@ -168,7 +177,7 @@ void fragment() {
 	pal.alignment = BoxContainer.ALIGNMENT_CENTER
 	pal.add_theme_constant_override("separation", 5)
 	pinfo.add_child(pal)
-	for h in DB.heroes.size():
+	for h in DB.BASE_HEROES:
 		var sw := Button.new()
 		sw.custom_minimum_size = Vector2(32, 32)
 		sw.tooltip_text = DB.heroes[h]["title"]
@@ -176,6 +185,23 @@ void fragment() {
 		sw.pressed.connect(func(): _pick_color(h))
 		pal.add_child(sw)
 		swatches.append(sw)
+	# свой цвет и скин выбранной пешки
+	var lh := HBoxContainer.new()
+	lh.alignment = BoxContainer.ALIGNMENT_CENTER
+	lh.add_theme_constant_override("separation", 8)
+	pinfo.add_child(lh)
+	color_btn = Style.glass_button(Style.button("Свой цвет…", 19, 150))
+	color_btn.pressed.connect(func():
+		var idx := selected
+		LookPicker.open(self, _slot_color(slots[idx]), func(hex):
+			slots[idx]["color"] = hex
+			_refresh()))
+	lh.add_child(color_btn)
+	skin_btn = Style.glass_button(Style.button("", 19, 230))
+	skin_btn.pressed.connect(func():
+		slots[selected]["skin"] = posmod(int(slots[selected]["skin"]) + 1, DB.SKINS.size())
+		_refresh())
+	lh.add_child(skin_btn)
 	# выбор способности для выбранного игрока
 	var ah := HBoxContainer.new()
 	ah.alignment = BoxContainer.ALIGNMENT_CENTER
@@ -270,6 +296,17 @@ void fragment() {
 			_refresh())
 		dh.add_child(b)
 		die_btns[d] = b
+	map_row = HBoxContainer.new()
+	v.add_child(map_row)
+	map_row.add_child(Style.label("Поле:", 22, Style.PARCH, Style.font_bold))
+	for it in DB.MAPS:
+		var mb := Style.button(it[1], 19)
+		mb.toggle_mode = true
+		mb.pressed.connect(func():
+			map = it[0]
+			_refresh())
+		map_row.add_child(mb)
+		map_btns[it[0]] = mb
 	var opt_row := HBoxContainer.new()
 	opt_row.add_theme_constant_override("separation", 8)
 	v.add_child(opt_row)
@@ -353,7 +390,7 @@ func _set_count(n: int) -> void:
 	for i in range(before, count):
 		var h: int = slots[i]["hero"]
 		while _color_taken(h, i):
-			h = (h + 1) % DB.heroes.size()
+			h = (h + 1) % DB.BASE_HEROES
 		_set_look(i, h)
 	selected = mini(selected, count - 1)
 	_refresh()
@@ -368,6 +405,9 @@ func _refresh() -> void:
 		mode_btns[k].button_pressed = k == mode
 	for c in shards_only:
 		c.visible = mode == "shards"
+	map_row.visible = mode == "survivor"
+	for k in map_btns:
+		map_btns[k].button_pressed = k == map
 	for i in size_btns.size():
 		size_btns[i].button_pressed = i == size_idx
 	for d in die_btns:
@@ -381,7 +421,7 @@ func _refresh() -> void:
 func _make_row(i: int) -> Control:
 	var s: Dictionary = slots[i]
 	var pc := PanelContainer.new()
-	var col: Color = DB.pawn_color(s["hero"])
+	var col: Color = _slot_color(s)
 	pc.add_theme_stylebox_override("panel", Style.sb(Color(0.2, 0.13, 0.08, 0.9) if i == selected else Color(0.1, 0.07, 0.05, 0.7), col if i == selected else Color(col, 0.35), 2, 12, 6))
 	pc.gui_input.connect(func(e):
 		if e is InputEventMouseButton and e.pressed:
@@ -404,7 +444,7 @@ func _make_row(i: int) -> Control:
 	var l := Style.button("◀", 20, 40)
 	l.pressed.connect(func(): _cycle(i, -1))
 	h.add_child(l)
-	var hl := Style.label(DB.heroes[s["hero"]]["title"], 17, Style.PARCH)
+	var hl := Style.label("Своя пешка" if str(s["color"]) != "" else DB.heroes[s["hero"]]["title"], 17, Style.PARCH)
 	hl.custom_minimum_size.x = 190
 	hl.clip_text = true
 	hl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
@@ -449,10 +489,11 @@ func _select(i: int, rebuild := true) -> void:
 func _cycle(i: int, d: int) -> void:
 	var s: Dictionary = slots[i]
 	var old_name: String = DB.heroes[s["hero"]]["name"]
-	var h: int = posmod(s["hero"] + d, DB.heroes.size())
+	var h: int = posmod(s["hero"] + d, DB.BASE_HEROES)
 	while _color_taken(h, i):
-		h = posmod(h + d, DB.heroes.size())
+		h = posmod(h + d, DB.BASE_HEROES)
 	s["hero"] = h
+	s["color"] = ""
 	if s["name"] == old_name or s["name"] == "":
 		s["name"] = DB.heroes[s["hero"]]["name"]
 	selected = i
@@ -472,7 +513,11 @@ func _pick_color(h: int) -> void:
 		if k != selected and int(slots[k]["hero"]) == h:
 			_set_look(k, mine)
 	_set_look(selected, h)
+	s["color"] = ""
 	_refresh()
+
+func _slot_color(s: Dictionary) -> Color:
+	return Color(s["color"]) if str(s["color"]) != "" else DB.pawn_color(s["hero"])
 
 func _set_look(i: int, h: int) -> void:
 	var s: Dictionary = slots[i]
@@ -484,8 +529,9 @@ func _update_preview() -> void:
 	if preview_hero:
 		preview_hero.queue_free()
 	var s: Dictionary = slots[selected]
-	var pr: Dictionary = DB.heroes[s["hero"]]
+	var pr: Dictionary = DB.heroes[DB.look(s["hero"], s["color"], s["skin"])]
 	preview_hero = Models.hero(pr)
+	skin_btn.text = "Скин: " + DB.SKINS[int(s["skin"])]
 	preview_root.add_child(preview_hero)
 	if s["pet"]:
 		var pet := Models.pet_fox()
@@ -494,7 +540,7 @@ func _update_preview() -> void:
 	preview_name.text = s["name"] if s["name"] != "" else pr["name"]
 	preview_title.text = pr["title"]
 	for h in swatches.size():
-		var on: bool = h == int(s["hero"])
+		var on: bool = h == int(s["hero"]) and str(s["color"]) == ""
 		var box := Style.sb(DB.pawn_color(h), Color.WHITE if on else Color(1, 1, 1, 0.25), 4 if on else 1, 18, 0)
 		for state in ["normal", "hover", "pressed"]:
 			swatches[h].add_theme_stylebox_override(state, box)
@@ -517,7 +563,7 @@ func _start() -> void:
 		var nm: String = s["name"].strip_edges()
 		if nm == "":
 			nm = "Игрок %d" % (i + 1)
-		list.append({"name": nm, "hero": s["hero"], "pet": s["pet"], "slot": i, "team": int(s["team"]), "ability": int(s["ability"])})
+		list.append({"name": nm, "hero": DB.look(s["hero"], s["color"], s["skin"]), "base": s["hero"], "color": s["color"], "skin": s["skin"], "pet": s["pet"], "slot": i, "team": int(s["team"]), "ability": int(s["ability"])})
 	var tm := team_mode
 	if tm:
 		var n0 := 0
@@ -528,7 +574,7 @@ func _start() -> void:
 			tm = false
 	var cfg := {"players": list, "size": SIZES[size_idx][1], "show_rules": rules_cb.button_pressed, "team_mode": tm, "die": die}
 	if mode == "survivor":
-		cfg = {"mode": "survivor", "players": list, "size": SIZES[size_idx][1], "die": die}
+		cfg = {"mode": "survivor", "players": list, "size": SIZES[size_idx][1], "die": die, "map": map}
 		DB.last_config = cfg
 		start_requested.emit(cfg)
 		return

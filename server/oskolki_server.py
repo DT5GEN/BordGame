@@ -41,6 +41,8 @@ class Client:
         self.token = secrets.token_hex(8)
         self.name = "Игрок"
         self.hero = 0
+        self.color = ""
+        self.skin = 0
         self.ability = 0
         self.pet = False
         self.team = 0
@@ -48,7 +50,7 @@ class Client:
         self.spec = False
 
     def lobby_info(self):
-        return {"cid": self.cid, "name": self.name, "hero": self.hero, "ability": self.ability,
+        return {"cid": self.cid, "name": self.name, "hero": self.hero, "color": self.color, "skin": self.skin, "ability": self.ability,
                 "pet": self.pet, "team": self.team, "online": self.online}
 
 
@@ -109,12 +111,15 @@ def clean_name(s):
 def apply_profile(c, m):
     if "name" in m:
         c.name = clean_name(m["name"])
-    for key, hi in (("hero", 9), ("ability", 7), ("team", 1)):
+    for key, hi in (("hero", 9), ("skin", 9), ("ability", 7), ("team", 1)):
         if key in m:
             try:
                 setattr(c, key, max(0, min(hi, int(m[key]))))
             except (TypeError, ValueError):
                 pass
+    if "color" in m:
+        col = str(m["color"] or "").lower()
+        c.color = col if len(col) == 6 and all(ch in "0123456789abcdef" for ch in col) else ""
     if "pet" in m:
         c.pet = bool(m["pet"])
 

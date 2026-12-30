@@ -363,8 +363,8 @@ func _setup_players() -> void:
 		var pc: Dictionary = list[i]
 		# двум игрокам — разные цвета: занятый заменяем следующим свободным (одинаково на всех устройствах)
 		var look := int(pc["hero"])
-		while colors_taken.has(look) and colors_taken.size() < DB.heroes.size():
-			look = (look + 1) % DB.heroes.size()
+		while colors_taken.has(look) and colors_taken.size() < DB.BASE_HEROES:
+			look = (look + 1) % DB.BASE_HEROES
 		colors_taken[look] = true
 		var pr: Dictionary = DB.heroes[look]
 		var pcol := DB.pawn_color(look)

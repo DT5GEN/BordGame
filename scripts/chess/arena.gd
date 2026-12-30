@@ -8,6 +8,7 @@ signal restart_game
 const Rules = preload("res://scripts/chess/rules.gd")
 const Models = preload("res://scripts/world/models.gd")
 const Fx = preload("res://scripts/chess/fx.gd")
+const Themes = preload("res://scripts/chess/themes.gd")
 
 const TIER_COL := [Color("a8612f"), Color("8c9fc0"), Color("f4c430")]
 const SAFE_COL := Color("2fbf8f")
@@ -77,6 +78,9 @@ var journal: Label
 var journal_title: Label
 var drone_btn: Button
 
+var theme_id := "classic"
+var frames_mm: MultiMesh        # рамки открытых клеток на пёстрых полях
+
 var _press := false
 var _drag := false
 var _press_pos := Vector2.ZERO
@@ -95,7 +99,7 @@ func _ready() -> void:
 		# одинаковые цвета на поле не различить: второму даём следующий свободный
 		var h := int(pl["hero"])
 		while used_heroes.has(h):
-			h = (h + 1) % DB.heroes.size()
+			h = (h + 1) % DB.BASE_HEROES
 		used_heroes[h] = true
 		pl["hero"] = h
 	r = Rules.new()
@@ -199,7 +203,8 @@ func _build_world() -> void:
 	var we := WorldEnvironment.new()
 	var env := Environment.new()
 	env.background_mode = Environment.BG_COLOR
-	env.background_color = Color("141a2e")
+	theme_id = str(cfg.get("map", "classic"))
+	env.background_color = Themes.background(theme_id)
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	env.ambient_light_color = Color(0.65, 0.7, 0.85)
 	env.ambient_light_energy = 0.35
@@ -215,11 +220,22 @@ func _build_world() -> void:
 	sun.shadow_enabled = true
 	sun.directional_shadow_max_distance = 40
 	add_child(sun)
-	Models.add(self, Models.box(Vector3(Rules.W + 0.5, 0.5, Rules.H + 0.5)), Color("2a1c14"), Vector3(0, -0.34, 0))
+	Themes.decorate(self, theme_id, Rules.W, Rules.H)
 	cells_mm = _multi(Models.box(Vector3(0.94, 0.14, 0.94)), Rules.W * Rules.H, false)
 	for y in Rules.H:
 		for x in Rules.W:
 			cells_mm.set_instance_transform(y * Rules.W + x, Transform3D(Basis(), _pos(Vector2i(x, y)) + Vector3(0, -0.07, 0)))
+	if theme_id == "neon":
+		# цвет клеток не должен гаснуть в темноте
+		(get_child(get_child_count() - 1) as MultiMeshInstance3D).material_override.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	var frame := TorusMesh.new()
+	frame.inner_radius = 0.36
+	frame.outer_radius = 0.45
+	frame.rings = 4
+	frame.ring_segments = 4
+	frames_mm = _multi(frame, Rules.W * Rules.H, false)
+	for i in Rules.W * Rules.H:
+		frames_mm.set_instance_transform(i, Transform3D(Basis().scaled(Vector3.ZERO), Vector3.ZERO))
 	hl_mm = _multi(Models.box(Vector3(0.8, 0.02, 0.8)), Rules.W * Rules.H, true)
 	var dot_mesh := CylinderMesh.new()
 	dot_mesh.top_radius = 0.17
@@ -299,14 +315,19 @@ func _paint_cells() -> void:
 		for x in Rules.W:
 			var c := Vector2i(x, y)
 			var i := y * Rules.W + x
-			var col: Color = BOARD_WHITE if (x + y) % 2 == 0 else BOARD_BLACK
+			var col: Color = Themes.cell(theme_id, x, y)
 			if Rules.in_safe(c):
-				col = SAFE_COL if (x + y) % 2 == 0 else SAFE_COL.darkened(0.16)
+				col = SAFE_COL if theme_id == "classic" else Themes.safe(theme_id)
+				if (x + y) % 2 != 0:
+					col = col.darkened(0.16)
 			elif r.used.has(c):
 				# клетка открылась: видно медь, серебро или золото и кто на ней был
 				col = TIER_COL[r.tier[c]]
 				owner_mm.set_instance_transform(i, Transform3D(Basis(), _pos(c) + Vector3(0, 0.012, 0)))
 				owner_mm.set_instance_color(i, DB.pawn_color(r.players[r.used[c]]["hero"]))
+				if theme_id != "classic":
+					frames_mm.set_instance_transform(i, Transform3D(Basis(Vector3.UP, PI * 0.25).scaled(Vector3(1.0, 0.15, 1.0)), _pos(c) + Vector3(0, 0.014, 0)))
+					frames_mm.set_instance_color(i, Color.WHITE)
 			cells_mm.set_instance_color(i, col)
 
 func _highlight(cells: Array, col: Color) -> void:
@@ -677,7 +698,7 @@ func _refresh_actions() -> void:
 		var left := int(t["left"])
 		if left > 0:
 			hint_lbl.text = "Выпало %d. Осталось шагов: %d. Нажимай на соседнюю клетку." % [t["roll"], left]
-			_highlight(r.move_targets(), REACH_COL)
+			_highlight(r.move_targets(), Themes.reach(theme_id, REACH_COL))
 		else:
 			hint_lbl.text = "Все шаги сделаны. Закончи ходить или вернись и пройди иначе."
 			_highlight([], Color.WHITE)
