@@ -53,7 +53,18 @@ func _between() -> void:
 	check(play(g2, 37, Vector2i(6, 5)), "прямое попадание")
 	check(g2.players[1]["hp"] == 16 and g2.players[2]["hp"] == 20, "прямое — полный урон по клетке")
 
+func _colors() -> void:
+	var db = load("res://scripts/autoload/db.gd").new()
+	var list: Array = [{"hero": 0}, {"hero": 0}, {"hero": db.look(3, "e8483f", 2)}, {"hero": db.look(1, "e8493f", 0)}]
+	var looks: Array = db.unique_looks(list)
+	for i in looks.size():
+		for j in i:
+			check(db.color_diff(db.pawn_color(looks[i]), db.pawn_color(looks[j])) >= db.MIN_COLOR_DIFF, "цвета различаются %d %d" % [i, j])
+	check(db.heroes[looks[2]].get("skin", 0) == 2, "скин сохраняется при замене цвета")
+	db.free()
+
 func _initialize() -> void:
+	_colors()
 	_between()
 	_rules()
 	_bots()

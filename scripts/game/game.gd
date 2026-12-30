@@ -358,14 +358,11 @@ func _setup_players() -> void:
 	var team_explored := [_initial_explored(), _initial_explored()]
 	var team_discovered := [{}, {}]
 	var used := {}
-	var colors_taken := {}
+	var looks := DB.unique_looks(list)
 	for i in list.size():
 		var pc: Dictionary = list[i]
 		# двум игрокам — разные цвета: занятый заменяем следующим свободным (одинаково на всех устройствах)
-		var look := int(pc["hero"])
-		while colors_taken.has(look) and colors_taken.size() < DB.BASE_HEROES:
-			look = (look + 1) % DB.BASE_HEROES
-		colors_taken[look] = true
+		var look: int = looks[i]
 		var pr: Dictionary = DB.heroes[look]
 		var pcol := DB.pawn_color(look)
 		var node: Node3D = Models.hero(pr)

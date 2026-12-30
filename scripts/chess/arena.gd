@@ -42,7 +42,7 @@ var info_lbl: Label
 var hp_bar: ProgressBar
 var fx_lbl: Label
 var turn_lbl: Label
-var list_lbl: RichTextLabel
+var score_box: HFlowContainer    # здоровье всех игроков сверху
 var log_lbl: Label
 var log_lines: Array = []
 var hint_lbl: Label
@@ -92,16 +92,11 @@ func _ready() -> void:
 	spectator = cfg.get("spectator", false)
 	my_seat = int(cfg.get("my_seat", -1))
 	_replaying = cfg.get("replay", false)
-	var used_heroes := {}
+	var looks := DB.unique_looks(cfg["players"])
 	for i in cfg["players"].size():
 		var pl: Dictionary = cfg["players"][i]
 		_seats[int(pl.get("cid", -1))] = i
-		# одинаковые цвета на поле не различить: второму даём следующий свободный
-		var h := int(pl["hero"])
-		while used_heroes.has(h):
-			h = (h + 1) % DB.BASE_HEROES
-		used_heroes[h] = true
-		pl["hero"] = h
+		pl["hero"] = looks[i]
 	r = Rules.new()
 	var seed_: int = cfg.get("seed", randi() % 1000000)
 	r.setup(cfg["players"], seed_, DB.die_faces(cfg.get("die", "D6")))
@@ -361,6 +356,8 @@ func _settle() -> void:
 		pawns[i].position = _pos(p["pos"]) + _offset(i)
 
 func _update_tags() -> void:
+	if score_box:
+		_refresh_score()
 	for i in tags.size():
 		var p: Dictionary = r.players[i]
 		tags[i].text = "%s  ♥%d" % [p["name"], p["hp"]]
@@ -417,19 +414,21 @@ func _build_ui() -> void:
 	fx_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	fx_lbl.custom_minimum_size.x = 290
 	mv.add_child(fx_lbl)
-	list_lbl = RichTextLabel.new()
-	list_lbl.bbcode_enabled = true
-	list_lbl.fit_content = true
-	list_lbl.scroll_active = false
-	list_lbl.custom_minimum_size.x = 290
-	list_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	list_lbl.add_theme_font_size_override("normal_font_size", 16)
-	mv.add_child(list_lbl)
 	turn_lbl = Style.outlined(Style.label("", 22, Style.PARCH, Style.font_bold), 6)
 	turn_lbl.set_anchors_preset(Control.PRESET_CENTER_TOP)
 	turn_lbl.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	turn_lbl.offset_top = 14
 	root.add_child(turn_lbl)
+	score_box = HFlowContainer.new()
+	score_box.set_anchors_preset(Control.PRESET_TOP_WIDE)
+	score_box.offset_left = 334
+	score_box.offset_right = -14
+	score_box.offset_top = 64
+	score_box.alignment = FlowContainer.ALIGNMENT_CENTER
+	score_box.add_theme_constant_override("h_separation", 6)
+	score_box.add_theme_constant_override("v_separation", 6)
+	score_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(score_box)
 	var tr := HBoxContainer.new()
 	tr.set_anchors_preset(Control.PRESET_TOP_RIGHT)
 	tr.grow_horizontal = Control.GROW_DIRECTION_BEGIN
@@ -452,7 +451,7 @@ func _build_ui() -> void:
 	log_lbl.set_anchors_preset(Control.PRESET_TOP_RIGHT)
 	log_lbl.offset_left = -330
 	log_lbl.offset_right = -12
-	log_lbl.offset_top = 70
+	log_lbl.offset_top = 152
 	log_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	log_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	log_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -620,13 +619,7 @@ func _refresh() -> void:
 	hp_bar.value = p["hp"]
 	fx_lbl.text = _effects(p)
 	fx_lbl.visible = fx_lbl.text != ""
-	var rows := ""
-	for i in r.players.size():
-		var q: Dictionary = r.players[i]
-		var col := DB.label_color(DB.pawn_color(q["hero"])).to_html(false)
-		var state: String = "♥%d  карт %d" % [q["hp"], q["hand"].size()] if q["alive"] else "выбыл"
-		rows += "[color=#%s]● %s[/color]  %s\n" % [col, q["name"], state]
-	list_lbl.text = rows.strip_edges()
+	_refresh_score()
 	turn_lbl.text = "Ход %d" % r.turn_no
 	if net:
 		turn_lbl.text += "  •  твой ход" if _mine() else "  •  ходит %s" % r.me()["name"]
@@ -635,6 +628,31 @@ func _refresh() -> void:
 	bottom.visible = not waiting and not spectator
 	_refresh_hand()
 	_refresh_actions()
+
+## Табло: клетка цвета игрока, имя, здоровье и число карт. Того, кто ходит, обводим.
+func _refresh_score() -> void:
+	for c in score_box.get_children():
+		c.queue_free()
+	for i in r.players.size():
+		var q: Dictionary = r.players[i]
+		var col: Color = DB.pawn_color(q["hero"])
+		var turn: bool = i == r.cur and q["alive"]
+		var chip := PanelContainer.new()
+		chip.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		chip.add_theme_stylebox_override("panel", Style.sb(Color(0.08, 0.06, 0.05, 0.88), Style.GOLD if turn else Color(col, 0.6), 3 if turn else 1, 10, 5))
+		var h := HBoxContainer.new()
+		h.add_theme_constant_override("separation", 6)
+		chip.add_child(h)
+		var box := Panel.new()
+		box.custom_minimum_size = Vector2(22, 22)
+		box.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		box.add_theme_stylebox_override("panel", Style.sb(col, Color.WHITE, 2, 4, 0))
+		h.add_child(box)
+		var text: String = "%s  ♥%d" % [q["name"], q["hp"]] if q["alive"] else "%s  выбыл" % q["name"]
+		h.add_child(Style.label(text, 18, Style.PARCH if q["alive"] else Color(Style.PARCH, 0.45), Style.font_bold))
+		if q["alive"]:
+			h.add_child(Style.label("карт %d" % q["hand"].size(), 13, Color(Style.PARCH, 0.6)))
+		score_box.add_child(chip)
 
 func _refresh_hand() -> void:
 	for c in hand_box.get_children():

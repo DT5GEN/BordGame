@@ -4,9 +4,12 @@ extends Control
 signal picked(color_hex: String)      # "" — вернуть обычный цвет пешки
 
 var picker: ColorPicker
+var check := Callable()      # возвращает объяснение, если цвет брать нельзя
+var warn: Label
 
-static func open(owner_node: Node, current: Color, on_pick: Callable) -> void:
+static func open(owner_node: Node, current: Color, on_pick: Callable, check_color := Callable()) -> void:
 	var p = load("res://scripts/ui/look_picker.gd").new()
+	p.check = check_color
 	p.picked.connect(on_pick)
 	owner_node.add_child(p)
 	p.picker.color = current
@@ -36,12 +39,22 @@ func _init() -> void:
 	picker.sliders_visible = false
 	picker.hex_visible = false
 	v.add_child(picker)
+	warn = Style.label("", 17, Color("ff9a8a"), Style.font_bold)
+	warn.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	warn.custom_minimum_size.x = 360
+	warn.visible = false
+	v.add_child(warn)
 	var h := HBoxContainer.new()
 	h.alignment = BoxContainer.ALIGNMENT_CENTER
 	h.add_theme_constant_override("separation", 10)
 	v.add_child(h)
 	var ok := Style.button("Готово", 24, 160)
 	ok.pressed.connect(func():
+		var why: String = check.call(picker.color) if check.is_valid() else ""
+		if why != "":
+			warn.text = why
+			warn.visible = true
+			return
 		picked.emit(picker.color.to_html(false))
 		queue_free())
 	h.add_child(ok)

@@ -58,6 +58,33 @@ func look(hero: int, color: String = "", skin: int = 0) -> int:
 		heroes.append(pr)
 	return _looks[key]
 
+## Одинаковые цвета пешек запрещены: отличие должно быть хотя бы в 1%.
+const MIN_COLOR_DIFF := 0.01
+
+func color_diff(a: Color, b: Color) -> float:
+	return Vector3(a.r - b.r, a.g - b.g, a.b - b.b).length() / sqrt(3.0)
+
+func color_taken(c: Color, taken: Array) -> bool:
+	return taken.any(func(t): return color_diff(c, t) < MIN_COLOR_DIFF)
+
+## Облики участников партии: кому достался уже занятый цвет, тот получает следующий свободный
+## (скин остаётся). На всех устройствах получается одинаково.
+func unique_looks(list: Array) -> Array:
+	var taken: Array = []
+	var out: Array = []
+	for pl in list:
+		var h := int(pl["hero"])
+		if color_taken(pawn_color(h), taken):
+			var skin := int(heroes[posmod(h, heroes.size())].get("skin", 0))
+			for k in range(1, BASE_HEROES + 1):
+				var other := posmod(h + k, BASE_HEROES)
+				if not color_taken(pawn_color(other), taken):
+					h = look(other, "", skin)
+					break
+		taken.append(pawn_color(h))
+		out.append(h)
+	return out
+
 ## Способности на выбор при старте.
 const ABILITIES: Array = [
 	{"id": "eye", "name": "Зоркий глаз", "text": "+1 к обзору: видишь соперников, зверей и осколки дальше"},

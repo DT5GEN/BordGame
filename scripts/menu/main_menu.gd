@@ -195,7 +195,11 @@ void fragment() {
 		var idx := selected
 		LookPicker.open(self, _slot_color(slots[idx]), func(hex):
 			slots[idx]["color"] = hex
-			_refresh()))
+			_refresh(), func(c: Color) -> String:
+			for k in count:
+				if k != idx and DB.color_diff(c, _slot_color(slots[k])) < DB.MIN_COLOR_DIFF:
+					return "Такой цвет уже у игрока «%s». Нужно отличие хотя бы в 1%%." % slots[k]["name"]
+			return ""))
 	lh.add_child(color_btn)
 	skin_btn = Style.glass_button(Style.button("", 19, 230))
 	skin_btn.pressed.connect(func():
@@ -501,7 +505,7 @@ func _cycle(i: int, d: int) -> void:
 
 func _color_taken(h: int, me: int) -> bool:
 	for k in count:
-		if k != me and int(slots[k]["hero"]) == h:
+		if k != me and DB.color_diff(_slot_color(slots[k]), DB.pawn_color(h)) < DB.MIN_COLOR_DIFF:
 			return true
 	return false
 
@@ -510,8 +514,14 @@ func _pick_color(h: int) -> void:
 	var s: Dictionary = slots[selected]
 	var mine: int = s["hero"]
 	for k in count:
-		if k != selected and int(slots[k]["hero"]) == h:
-			_set_look(k, mine)
+		if k == selected or DB.color_diff(_slot_color(slots[k]), DB.pawn_color(h)) >= DB.MIN_COLOR_DIFF:
+			continue
+		if str(slots[k]["color"]) != "":
+			return          # этот цвет кто-то выбрал в круге — забирать нельзя
+		var spare := mine
+		while _color_taken(spare, k) or spare == h:
+			spare = (spare + 1) % DB.BASE_HEROES
+		_set_look(k, spare)
 	_set_look(selected, h)
 	s["color"] = ""
 	_refresh()

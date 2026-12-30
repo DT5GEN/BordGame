@@ -270,7 +270,14 @@ func _look_buttons(row: HBoxContainer) -> void:
 		var now := Color(color_hex) if color_hex != "" else DB.pawn_color(hero)
 		LookPicker.open(self, now, func(hex):
 			color_hex = hex
-			_upd_profile()))
+			_upd_profile(), func(c: Color) -> String:
+			for pl in Net.lobby_data.get("players", []):
+				if int(pl["cid"]) != Net.cid:
+					var own := str(pl.get("color", ""))
+					var other := Color(own) if own != "" else DB.pawn_color(int(pl["hero"]))
+					if DB.color_diff(c, other) < DB.MIN_COLOR_DIFF:
+						return "Такой цвет уже у игрока «%s». Нужно отличие хотя бы в 1%%." % pl["name"]
+			return ""))
 	row.add_child(cb)
 	var sb := Style.button("", 17)
 	sb.pressed.connect(func():
