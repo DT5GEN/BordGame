@@ -46,14 +46,21 @@ func _rules() -> void:
 	check(counts[1] == 85, "серебряных четверть остальных: %d" % counts[1])
 	check(g.deck.filter(func(x): return x >= 90).size() == 10, "ровно 10 редких карт на поле")
 	check(g.tier.size() == 22 * 16 - 4, "сейф-зона без карт")
-	# только по прямой и ровно на выпавшее число
+	# выпавшее число — количество шагов, каждый шаг на соседнюю клетку
 	g.apply({"c": "roll"})
 	var from: Vector2i = g.me()["pos"]
 	var steps: int = g.t["steps"]
-	for c in g.move_targets():
-		check(c.x == from.x or c.y == from.y, "ход по прямой")
-		check(Rules.walk_dist(from, c) == mini(steps, (Rules.W if c.y == from.y else Rules.H) - steps), "ровно на выпавшее")
-	check(g.move_targets().size() == 4, "четыре направления")
+	check(g.move_targets().size() == 4, "четыре соседние клетки")
+	check(not g.apply({"c": "move", "to": Rules.wrap_cell(from + Vector2i(1, 1))}), "по диагонали нельзя")
+	for k in steps:
+		check(not g.t["moved"], "остались шаги")
+		# туда-обратно тоже можно
+		var next: Vector2i = Rules.wrap_cell(from + Vector2i(1, 0)) if k % 2 == 0 else from
+		check(g.apply({"c": "move", "to": next}), "шаг %d" % k)
+	check(g.t["moved"] and g.t["left"] == 0, "все шаги сделаны")
+	check(not g.apply({"c": "move", "to": from}), "лишний шаг нельзя")
+	g = game()
+	g.apply({"c": "roll"})
 	check(not g.apply({"c": "end"}), "нельзя закончить ход, не сходив")
 	# края соединены для ходьбы, но не для атак
 	check(Rules.walk_dist(Vector2i(0, 0), Vector2i(21, 15)) == 2, "ходьба через край")
@@ -124,6 +131,8 @@ func _rules() -> void:
 	# карта за клетку — только в конце хода и один раз
 	g = game()
 	g.apply({"c": "roll"})
+	while g.t["left"] > 1:
+		g.apply({"c": "move", "to": g.move_targets()[0]})
 	var to: Vector2i = g.move_targets()[0]
 	var was: int = g.me()["hand"].size()
 	var need: int = int(g.tier.get(to, -1)) + 1

@@ -121,7 +121,7 @@ func _begin_turn() -> void:
 	var st: Dictionary = p["st"]
 	for k in DEF_KEYS:
 		st.erase(k)
-	t = {"rolled": false, "moved": false, "roll": 0, "steps": 0, "choices": [], "other": false,
+	t = {"rolled": false, "moved": false, "roll": 0, "steps": 0, "left": 0, "extra_walk": false, "choices": [], "other": false,
 		"bonus": 0, "double": false, "extra": [], "slow": int(st.get("slow", 0)), "skip": int(st.get("skip_move", 0)),
 		"grab": st.get("grab", {})}
 	t["bonus"] = int(st.get("haste", 0))
@@ -144,21 +144,18 @@ func _end_turn() -> void:
 		turn_no += 1
 	_begin_turn()
 
-## Куда можно поставить пешку после броска: все шаги обязательны, ходить можно туда-обратно,
-## поэтому годится клетка не дальше числа шагов и той же чётности.
-## Ходят только по прямой (вверх, вниз, влево, вправо) и ровно на выпавшее число. Края поля соединены.
+## Выпавшее число — это сколько шагов надо сделать. Каждый шаг — отдельное действие: на соседнюю
+## клетку вверх, вниз, влево или вправо, куда угодно, хоть назад. Края поля соединены.
 func move_targets() -> Array:
 	var from: Vector2i = me()["pos"]
-	var out: Array = []
-	for c in _straight(from, int(t["steps"])):
-		var g: Dictionary = t["grab"]
-		if not g.is_empty():
-			var holder: Dictionary = players[int(g["who"])]
-			if holder["alive"] and walk_dist(holder["pos"], c) > int(g["dist"]):
-				continue
-		out.append(c)
-	if out.is_empty():
-		out.append(from)
+	var out: Array = _straight(from, 1)
+	var g: Dictionary = t["grab"]
+	if not g.is_empty():
+		# захват: дальше заданного от того, кто держит, не отойти
+		var holder: Dictionary = players[int(g["who"])]
+		if holder["alive"]:
+			var limit := maxi(int(g["dist"]), walk_dist(holder["pos"], from))
+			out = out.filter(func(c): return walk_dist(holder["pos"], c) <= limit)
 	return out
 
 func _straight(from: Vector2i, n: int) -> Array:
@@ -169,20 +166,22 @@ func _straight(from: Vector2i, n: int) -> Array:
 			out.append(c)
 	return out
 
-## Клетки для дополнительного перемещения (после карт «Рывок», «Двойной прыжок» и т. п.).
-## Тоже только по прямой: прыжок — «до» стольких клеток, остальное — ровно столько.
+## Клетки для дополнительного перемещения (после карт «Рывок», «Двойной прыжок», «Отскок»).
+## Рывок — по прямой, остальное — любая клетка не дальше стольких шагов.
 func extra_targets() -> Array:
 	if (t["extra"] as Array).is_empty():
 		return []
 	var x: Dictionary = t["extra"][0]
 	var from: Vector2i = me()["pos"]
 	var n := int(x["n"])
-	if x["kind"] != "jump":
+	if x["kind"] == "dash":
 		return _straight(from, n)
 	var out: Array = []
-	for k in range(1, n + 1):
-		for c in _straight(from, k):
-			if c != from and not out.has(c):
+	for yy in H:
+		for xx in W:
+			var c := Vector2i(xx, yy)
+			var d := walk_dist(from, c)
+			if d >= 1 and d <= n:
 				out.append(c)
 	return out
 
@@ -210,23 +209,21 @@ func apply(a: Dictionary) -> bool:
 			t["choices"] = []
 			_set_roll(ch[i])
 			return true
-		"move":
-			if not t["rolled"] or t["moved"] or not (t["choices"] as Array).is_empty():
+		"move":         # один шаг
+			if t["moved"] or int(t["left"]) <= 0 or not (t["choices"] as Array).is_empty():
 				return false
 			var to: Vector2i = a["to"]
 			if not move_targets().has(to):
 				return false
 			var from: Vector2i = p["pos"]
 			p["pos"] = to
-			t["moved"] = true
-			var way := Vector2i.ZERO
-			for d in DIRS:
-				if wrap_cell(from + d * int(t["steps"])) == to:
-					way = d
-					break
-			_ev("move", {"p": cur, "from": from, "to": to, "dir": way, "n": int(t["steps"])})
-			if t["steps"] > 0:
-				_reward(cur)
+			t["left"] = int(t["left"]) - 1
+			_ev("move", {"p": cur, "from": from, "to": to})
+			if t["left"] == 0 or move_targets().is_empty():      # захват не пускает дальше
+				t["left"] = 0
+				t["moved"] = true
+				if not t["extra_walk"]:
+					_reward(cur)
 			return true
 		"step":
 			var to2: Vector2i = a["to"]
@@ -291,9 +288,11 @@ func _set_roll(v: int) -> void:
 	if t["skip"] > 0:
 		n = 0
 	t["steps"] = n
+	t["left"] = n
 	_ev("roll", {"p": cur, "roll": v, "steps": n})
-	if n == 0:
+	if n == 0 or move_targets().is_empty():      # замедление или крепкий захват: шагнуть некуда
 		t["moved"] = true
+		t["left"] = 0
 		_say("%s в этот ход не двигается." % me()["name"])
 
 func _reward(i: int) -> void:
@@ -583,6 +582,7 @@ func _play(h: int, a: Dictionary) -> bool:
 		t["other"] = true      # атак за ход сколько угодно, остальная карта одна
 	if card.get("stay", false):
 		t["moved"] = true
+		t["left"] = 0
 		t["rolled"] = true
 	_ev("card", {"p": cur, "card": n, "target": tg, "target2": tg2})
 	_say("%s: «%s»." % [p["name"], card["name"]])
@@ -651,7 +651,15 @@ func _play(h: int, a: Dictionary) -> bool:
 ## Прибавка шагов: до броска — к броску, после — отдельное перемещение.
 func _more_steps(n: int) -> void:
 	if t["moved"]:
-		t["extra"].append({"kind": "step", "n": n})
+		# уже сходил: эти шаги делаются так же по одному, карт за клетку за них не дают
+		t["moved"] = false
+		t["rolled"] = true
+		t["extra_walk"] = true
+		t["steps"] = n
+		t["left"] = n
+		if move_targets().is_empty():
+			t["moved"] = true
+			t["left"] = 0
 	else:
 		t["bonus"] = int(t["bonus"]) + n
 

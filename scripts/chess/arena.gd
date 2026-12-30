@@ -538,7 +538,7 @@ func _show_pass() -> void:
 			_refresh()]])
 
 func _show_help() -> void:
-	_overlay("Правила", "Брось кубик и пройди ровно столько клеток по прямой: вверх, вниз, влево или вправо, без поворотов. Цвет клеток на ход не влияет. Края поля соединены, но через край бить нельзя.\nКарты даются за клетку, где закончился ход: медная — 1, серебряная — 2, золотая — 3. Каждая клетка даёт карты один раз, и только тогда открывается её цвет.\nЗа ход можно атаковать сколько угодно и сыграть ещё одну карту другого вида, до броска или после ходьбы.\nЗащита действует до твоего следующего хода. В сейф-зоне в центре нельзя ни получить урон, ни атаковать.\nПобеждает последний выживший.",
+	_overlay("Правила", "Брось кубик: выпавшее число — это сколько шагов надо сделать. Шагай по одной клетке вверх, вниз, влево или вправо, куда угодно, хоть назад. Атаковать можно до первого шага или после последнего. Края поля соединены, но через край бить нельзя.\nКарты даются за клетку, где закончился ход: медная — 1, серебряная — 2, золотая — 3. Каждая клетка даёт карты один раз, и только тогда открывается её цвет.\nЗа ход можно атаковать сколько угодно и сыграть ещё одну карту другого вида, до броска или после ходьбы.\nЗащита действует до твоего следующего хода. В сейф-зоне в центре нельзя ни получить урон, ни атаковать.\nПобеждает последний выживший.",
 		[["Понятно", func():
 			overlay.visible = false
 			if waiting:
@@ -674,7 +674,7 @@ func _refresh_actions() -> void:
 			Settings.play("dice")
 			_do({"c": "roll"}))
 	elif not t["moved"]:
-		hint_lbl.text = "Выпало %d, шагов: %d. Нажми на подсвеченную клетку." % [t["roll"], t["steps"]]
+		hint_lbl.text = "Выпало %d. Осталось шагов: %d. Нажимай на соседнюю клетку." % [t["roll"], t["left"]]
 		_highlight(r.move_targets(), REACH_COL)
 	else:
 		hint_lbl.text = "Можно сыграть карту и закончить ход."
@@ -826,7 +826,7 @@ func _show_events() -> void:
 			"log":
 				_say(e["text"])
 			"move":
-				await _walk(e["p"], e["from"], e["to"], e["dir"], e["n"])
+				await _walk(e["p"], e["from"], e["to"])
 			"jump":
 				await _hop(e["p"], e["to"], 0.45)
 			"shove":
@@ -867,25 +867,20 @@ func _show_events() -> void:
 func _wait(s: float) -> void:
 	await get_tree().create_timer(s).timeout
 
-func _walk(i: int, from: Vector2i, to: Vector2i, way: Vector2i, n: int) -> void:
+func _walk(i: int, from: Vector2i, to: Vector2i) -> void:
 	var node: Node3D = pawns[i]
-	var c := from
-	node.walking = true
-	for k in (n if way != Vector2i.ZERO else 0):
-		var step := way
-		var nxt: Vector2i = Rules.wrap_cell(c + step)
-		if Rules.shot_dist(c, nxt) > 1:
-			node.position = _pos(nxt)      # ушёл за край — появился с другой стороны
-		else:
-			node.rotation.y = atan2(float(step.x), float(step.y))
-			var tw := create_tween()
-			tw.tween_property(node, "position", _pos(nxt), 0.13)
-			await tw.finished
-		c = nxt
-		cam_goal = _pos(c)
-	node.walking = false
+	if Rules.shot_dist(from, to) > 1:
+		node.position = _pos(to)      # ушёл за край — появился с другой стороны
+	else:
+		var d := to - from
+		node.walking = true
+		node.rotation.y = atan2(float(d.x), float(d.y))
+		var tw := create_tween()
+		tw.tween_property(node, "position", _pos(to), 0.13)
+		await tw.finished
+		node.walking = false
+	cam_goal = _pos(to)
 	node.rotation.y = 0.0
-	node.position = _pos(to)
 
 func _hop(i: int, to: Vector2i, dur: float) -> void:
 	var node: Node3D = pawns[i]

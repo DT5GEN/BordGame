@@ -1223,8 +1223,9 @@ func _arenatest() -> void:
 				a._select(h)
 				await _wait(0.1)
 				var tg: Array = a.r.targets(hand[h])
+				var is_attack: bool = a.r.cards[hand[h]].get("atk", false)
 				a._play(tg[0])
-				if not shots.has("fx") and a.r.cards[hand[h]].get("atk", false):
+				if not shots.has("fx") and is_attack:
 					shots["fx"] = true
 					await _wait(0.32)
 					await _shot("a_fx")
