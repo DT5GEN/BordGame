@@ -1282,7 +1282,7 @@ func _arenanet() -> void:
 		f.store_string(Net.room)
 		f.close()
 		# ждём гостя и зрителя
-		while current.get("net_lobby") != null and (Net.lobby_data.get("players", []).size() < 2 or int(Net.lobby_data.get("spectators", 0)) < 1):
+		while current.get("net_lobby") != null and (Net.lobby_data.get("players", []).size() < (3 if "--pair" in args else 2) or int(Net.lobby_data.get("spectators", 0)) < 1):
 			await get_tree().process_frame
 		await _shot("n_lobby")
 		Net.start_game()
@@ -1293,6 +1293,10 @@ func _arenanet() -> void:
 			await _wait(14.0)     # зритель пришёл посреди партии
 		lobby.code_edit.text = FileAccess.get_file_as_string(code_file).strip_edges()
 		lobby._join(role != "guest")
+		if role == "guest" and "--pair" in args:      # на этом «телефоне» два игрока
+			while Net.lobby_data.get("players", []).size() < 2:
+				await get_tree().process_frame
+			lobby._add_local()
 	while current.get("r") == null:
 		await get_tree().process_frame
 	var a = current
@@ -1307,6 +1311,14 @@ func _arenanet() -> void:
 	var moves := 0
 	while Time.get_ticks_msec() - t0 < secs * 1000 and not a.r.over:
 		await _wait(0.05)
+		if a.waiting:          # экран «передайте телефон»
+			if shots == 0:
+				shots = 1
+				await _wait(0.3)
+				await _shot("n_%s_pass" % role)
+			a.overlay.visible = false
+			a.waiting = false
+			a._refresh()
 		if role in ["watch", "late"] and a.cine and shots < 3:
 			await _wait(0.9 + shots * 0.5)
 			shots += 1
@@ -1320,7 +1332,7 @@ func _arenanet() -> void:
 		elif not (t["extra"] as Array).is_empty():
 			cmd = {"c": "step", "to": a.r.extra_targets()[0]}
 		else:
-			var hand: Array = a.r.players[a.my_seat]["hand"]
+			var hand: Array = a.r.players[a.r.cur]["hand"]
 			if not t["rolled"] or t["moved"]:
 				for h in hand.size():
 					if a.r.why_not(hand[h]) == "" and a.r.cards[hand[h]]["target"] != "two" and a.r.cards[hand[h]].get("atk", false):

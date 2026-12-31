@@ -23,6 +23,7 @@ var cid := 0
 var token := ""
 var host := false
 var spectator := false        # это устройство только смотрит
+var server_ver := 0
 var lobby_data: Dictionary = {}
 var start_data: Dictionary = {}
 var in_game := false
@@ -166,8 +167,17 @@ func send(m: Dictionary) -> void:
 	if ws != null and state == "open":
 		ws.send_text(JSON.stringify(m))
 
-func send_act(a: Dictionary) -> void:
-	send({"t": "act", "a": a})
+## as_cid — от имени какого игрока ходим, если на телефоне их несколько.
+func send_act(a: Dictionary, as_cid := 0) -> void:
+	send({"t": "act", "a": a, "as": as_cid})
+
+func add_local(p: Dictionary) -> void:
+	var m := p.duplicate()
+	m["t"] = "add_local"
+	send(m)
+
+func remove_local(guest_cid: int) -> void:
+	send({"t": "remove_local", "cid": guest_cid})
 
 func set_profile(p: Dictionary) -> void:
 	var m := p.duplicate()
@@ -223,6 +233,7 @@ func _handle(txt: String) -> void:
 		return
 	match str(m.get("t", "")):
 		"joined":
+			server_ver = int(m.get("ver", 0))
 			_joined = true
 			room = str(m["room"])
 			cid = int(m["cid"])

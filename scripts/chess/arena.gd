@@ -58,6 +58,8 @@ var overlay_box: VBoxContainer
 var net := false
 var spectator := false
 var my_seat := -1
+var my_seats: Array = []          # все места, за которые играют с этого телефона
+var _last_local := -1             # кто из них держал телефон последним
 var _queue: Array = []          # действия, пришедшие по сети, по порядку
 var _last_seq := 0
 var _sent := false              # свой ход отправлен, ждём его обратно от сервера
@@ -91,6 +93,7 @@ func _ready() -> void:
 	net = cfg.get("net", false)
 	spectator = cfg.get("spectator", false)
 	my_seat = int(cfg.get("my_seat", -1))
+	my_seats = cfg.get("my_seats", [my_seat] if my_seat >= 0 else [])
 	_replaying = cfg.get("replay", false)
 	var looks := DB.unique_looks(cfg["players"])
 	for i in cfg["players"].size():
@@ -122,7 +125,8 @@ func _ready() -> void:
 	for e in Net.acts_log:
 		_on_act(e)
 	_new_turn()
-	_refresh()
+	if not _maybe_pass():
+		_refresh()
 
 func _exit_tree() -> void:
 	Engine.time_scale = 1.0
@@ -148,11 +152,13 @@ func _on_act(m: Dictionary) -> void:
 
 ## Мой ли сейчас ход (на одном устройстве — всегда «мой»).
 func _mine() -> bool:
-	return not net or (not spectator and r.cur == my_seat and not _replaying)
+	return not net or (not spectator and r.cur in my_seats and not _replaying)
 
 ## Чью руку и здоровье показывать на этом устройстве.
 func _view() -> int:
-	return my_seat if net and my_seat >= 0 else r.cur
+	if not net or my_seat < 0 or r.cur in my_seats:
+		return r.cur
+	return _last_local if _last_local >= 0 else my_seat
 
 ## Берём очередное действие из сети, когда закончилось предыдущее.
 func _pump() -> void:
@@ -164,7 +170,8 @@ func _pump() -> void:
 			_replaying = false
 			_settle()
 			_focus()
-			_refresh()
+			if not _maybe_pass():
+				_refresh()
 		return
 	Engine.time_scale = 2.5 if _queue.size() > 6 and not _replaying else 1.0
 	var m: Dictionary = _queue.pop_front()
@@ -180,7 +187,7 @@ func _pump() -> void:
 		_refresh()
 		return
 	var seat2: int = _seats.get(int(m.get("cid", -1)), -1)
-	if seat2 == my_seat:
+	if seat2 in my_seats:
 		_sent = false
 	var cmd: Dictionary = Rules.decode(a)
 	if cmd.get("c", "") == "skip":
@@ -541,6 +548,16 @@ func _overlay(title: String, text: String, buttons: Array) -> void:
 		h.add_child(b)
 	overlay.visible = true
 
+## По сети с одного телефона играют несколько человек: перед ходом следующего просим передать телефон.
+func _maybe_pass() -> bool:
+	if not net or spectator or my_seats.size() < 2 or _replaying or r.over:
+		return false
+	if not r.cur in my_seats or r.cur == _last_local:
+		return false
+	_last_local = r.cur
+	_show_pass()
+	return true
+
 ## Между ходами прячем чужие карты: играют на одном устройстве.
 func _show_pass() -> void:
 	waiting = true
@@ -625,7 +642,8 @@ func _refresh() -> void:
 		turn_lbl.text += "  •  твой ход" if _mine() else "  •  ходит %s" % r.me()["name"]
 	_update_tags()
 	_paint_cells()
-	bottom.visible = not waiting and not spectator
+	# если на телефоне несколько игроков, во время чужого хода карты не показываем
+	bottom.visible = not waiting and not spectator and not (net and my_seats.size() > 1 and not r.cur in my_seats)
 	_refresh_hand()
 	_refresh_actions()
 
@@ -828,7 +846,7 @@ func _do(a: Dictionary) -> void:
 		if not _mine() or _sent:
 			return
 		_sent = true
-		Net.send_act(Rules.encode(a))
+		Net.send_act(Rules.encode(a), int(cfg["players"][r.cur].get("cid", 0)))
 		_refresh()
 		return
 	await _run(a)
@@ -866,7 +884,8 @@ func _run(a: Dictionary) -> void:
 				_focus()
 				if _mine():
 					Settings.play("chest")
-		_refresh()
+		if not (changed and _maybe_pass()):
+			_refresh()
 
 func _show_events() -> void:
 	var ev: Array = r.events.duplicate()

@@ -13,7 +13,8 @@ var status: Label
 var panel_enter: VBoxContainer
 var panel_room: VBoxContainer
 var room_title: Label
-var players_box: VBoxContainer
+var players_box: HFlowContainer
+var back_row: HBoxContainer
 var host_box: VBoxContainer
 var size_btns: Array = []
 var die_btns := {}
@@ -45,6 +46,8 @@ var shards_only: Array = []
 var watch_lbl: Label
 var me_row: HBoxContainer
 var hint_lbl: Label
+var local_row: HBoxContainer       # «ещё один игрок на этом телефоне»
+var local_edit: LineEdit
 
 func _ready() -> void:
 	theme = Style.theme
@@ -81,6 +84,7 @@ func _ready() -> void:
 	_build_enter(v)
 	_build_room(v)
 	var bh := HBoxContainer.new()
+	back_row = bh
 	v.add_child(bh)
 	var back := Style.button("Назад", 20, 140)
 	back.pressed.connect(close)
@@ -154,8 +158,9 @@ func _build_room(parent: VBoxContainer) -> void:
 	panel_room.add_child(Style.label("Скажи друзьям этот код: они нажимают «Войти» и вводят его.", 18, Color(Style.PARCH, 0.8)))
 	watch_lbl = Style.label("", 18, Style.TEAL, Style.font_bold)
 	panel_room.add_child(watch_lbl)
-	players_box = VBoxContainer.new()
-	players_box.add_theme_constant_override("separation", 4)
+	players_box = HFlowContainer.new()
+	players_box.add_theme_constant_override("h_separation", 28)
+	players_box.add_theme_constant_override("v_separation", 4)
 	panel_room.add_child(players_box)
 	var me := HBoxContainer.new()
 	me_row = me
@@ -181,6 +186,19 @@ func _build_room(parent: VBoxContainer) -> void:
 	me.add_child(team_btn)
 	hero_btn.set_meta("room_btn", hb)
 	ab_btn.set_meta("room_btn", ab2)
+	local_row = HBoxContainer.new()
+	local_row.add_theme_constant_override("separation", 10)
+	panel_room.add_child(local_row)
+	local_row.add_child(Style.label("Ещё игрок на этом телефоне:", 18, Style.PARCH, Style.font_bold))
+	local_edit = LineEdit.new()
+	local_edit.placeholder_text = "имя"
+	local_edit.max_length = 14
+	local_edit.custom_minimum_size = Vector2(220, 0)
+	local_edit.add_theme_font_size_override("font_size", 20)
+	local_row.add_child(local_edit)
+	var add := Style.button("+ Добавить", 18, 160)
+	add.pressed.connect(_add_local)
+	local_row.add_child(add)
 	host_box = VBoxContainer.new()
 	host_box.add_theme_constant_override("separation", 6)
 	panel_room.add_child(host_box)
@@ -262,6 +280,9 @@ func _build_room(parent: VBoxContainer) -> void:
 		Net.leave()
 		_show_enter())
 	bh.add_child(lv)
+	var to_menu := Style.button("В меню", 19)
+	to_menu.pressed.connect(close)
+	bh.add_child(to_menu)
 
 # ------------------------------------------------------------------ открытие
 func _look_buttons(row: HBoxContainer) -> void:
@@ -339,10 +360,12 @@ func _set_status(t: String) -> void:
 	status.text = t
 
 func _show_enter() -> void:
+	back_row.visible = true
 	panel_enter.visible = true
 	panel_room.visible = false
 
 func _show_room() -> void:
+	back_row.visible = false
 	panel_enter.visible = false
 	panel_room.visible = true
 
@@ -364,6 +387,22 @@ func _upd_profile() -> void:
 	team_btn.text = "Команда: " + ["Красные", "Синие"][team]
 	if panel_room.visible and Net.state == "open":
 		Net.set_profile(_profile())
+
+## Второй (третий…) игрок с этого же телефона: берёт свободный цвет.
+func _add_local() -> void:
+	if Net.server_ver < 3:
+		_set_status("⚠ На сервере старая версия: обновите oskolki_server.py.")
+		return
+	var players: Array = Net.lobby_data.get("players", [])
+	var used: Array = players.map(func(x): return int(x["hero"]))
+	var free := 0
+	while used.has(free) and free < DB.BASE_HEROES - 1:
+		free += 1
+	var nm := local_edit.text.strip_edges()
+	if nm == "":
+		nm = "Игрок %d" % (players.size() + 1)
+	local_edit.text = ""
+	Net.add_local({"name": nm, "hero": free, "color": "", "skin": skin, "ability": 0, "team": 0})
 
 func _cfg() -> Dictionary:
 	return {"mode": mode, "map": map, "size_idx": size_idx, "die": die, "team_mode": team_mode, "camp": camp_on, "balance": DB.balance_dict()}
@@ -439,10 +478,24 @@ func _on_lobby(d: Dictionary) -> void:
 	var host_id := int(d.get("host", -1))
 	for pl in d["players"]:
 		var l := Style.label("%s%s — %s, %s%s" % ["★ " if int(pl["cid"]) == host_id else "", pl["name"], DB.heroes[int(pl["hero"])]["title"], DB.ABILITIES[int(pl["ability"])]["name"], (", " + ["Красные", "Синие"][int(pl["team"])]) if team_mode and mode == "shards" else ""], 20, Style.PARCH if pl["online"] else Color(Style.PARCH, 0.4), Style.font_bold)
-		players_box.add_child(l)
+		var line := HBoxContainer.new()
+		line.add_theme_constant_override("separation", 10)
+		players_box.add_child(line)
+		line.add_child(l)
+		if int(pl.get("owner", 0)) == Net.cid:
+			var rm := Style.button("убрать", 15)
+			var gid := int(pl["cid"])
+			rm.pressed.connect(func(): Net.remove_local(gid))
+			line.add_child(rm)
+	local_row.visible = not Net.spectator and mode == "survivor"
+	var shared: bool = d["players"].any(func(x): return int(x.get("owner", 0)) != 0)
 	start_btn.visible = Net.host and not Net.spectator
 	start_btn.disabled = d["players"].size() < 2
 	start_btn.text = "Начать игру!" if d["players"].size() >= 2 else "Ждём друзей…"
+	if shared and mode == "shards":
+		start_btn.disabled = true
+		start_btn.text = "Уберите второго игрока"
+		_set_status("⚠ В «Осколках Долины» на одном телефоне только один игрок.")
 	host_box.visible = not Net.spectator
 	if Net.host and cfg.is_empty():
 		_push_cfg()
@@ -454,10 +507,13 @@ func _on_started(d: Dictionary) -> void:
 		DB.use_balance(cfg0["balance"])
 	var list: Array = []
 	var my := -1
+	var mine: Array = []
 	for i in d["seats"].size():
 		var s: Dictionary = d["seats"][i]
 		if int(s["cid"]) == Net.cid:
 			my = i
+		if int(s["cid"]) == Net.cid or int(s.get("owner", 0)) == Net.cid:
+			mine.append(i)
 		list.append({"name": s["name"], "hero": DB.look(int(s["hero"]), str(s.get("color", "")), int(s.get("skin", 0))), "pet": false, "slot": i, "team": int(s["team"]), "ability": int(s["ability"]), "cid": int(s["cid"])})
 	var cfg := {"players": list, "size": SIZES[clampi(int(cfg0.get("size_idx", 1)), 0, SIZES.size() - 1)][1],
 		"show_rules": false, "team_mode": bool(cfg0.get("team_mode", false)), "die": str(cfg0.get("die", "D6")),
@@ -466,7 +522,7 @@ func _on_started(d: Dictionary) -> void:
 		cfg["camp"] = {"chapter": 0, "scores": [], "wins": []}
 	if str(cfg0.get("mode", "shards")) == "survivor":
 		cfg = {"mode": "survivor", "map": str(cfg0.get("map", "classic")), "players": list, "die": str(cfg0.get("die", "D6")), "seed": int(d["seed"]),
-			"net": true, "my_seat": my, "spectator": Net.spectator, "replay": bool(d.get("replay", false))}
+			"net": true, "my_seat": my, "my_seats": mine, "spectator": Net.spectator, "replay": bool(d.get("replay", false))}
 	elif Net.spectator:
 		Net.leave()
 		visible = true

@@ -20,7 +20,7 @@ import time
 
 import websockets
 
-VERSION = 2
+VERSION = 3
 MAX_PLAYERS = 10
 MAX_SPECTATORS = 3           # зрители не играют и не занимают места игроков
 MAX_ROOMS = 100
@@ -48,10 +48,11 @@ class Client:
         self.team = 0
         self.online = True
         self.spec = False
+        self.owner = 0          # для «ещё одного игрока на этом телефоне»: cid хозяина телефона
 
     def lobby_info(self):
         return {"cid": self.cid, "name": self.name, "hero": self.hero, "color": self.color, "skin": self.skin, "ability": self.ability,
-                "pet": self.pet, "team": self.team, "online": self.online}
+                "pet": self.pet, "team": self.team, "online": self.online, "owner": self.owner}
 
 
 class Room:
@@ -92,7 +93,7 @@ async def send(c, msg):
 
 
 async def broadcast(room, msg):
-    await asyncio.gather(*[send(c, msg) for c in room.clients.values() if c.online])
+    await asyncio.gather(*[send(c, msg) for c in room.clients.values() if c.online and not c.owner])
 
 
 def new_code():
@@ -193,11 +194,16 @@ async def handle(ws):
                         c = old
                         c.ws = ws
                         c.online = True
+                        guests = [x for x in room.clients.values() if x.owner == c.cid]
+                        for g in guests:
+                            g.ws = ws
+                            g.online = True
                         await send(c, {"t": "joined", "room": room.code, "cid": c.cid, "token": c.token, "ver": VERSION, "spec": c.spec})
                         if room.started:
                             await send_history(room, c)
                             if not c.spec:
-                                await broadcast_act(room, {"k": "presence", "cid": c.cid, "online": True}, 0)
+                                for x in [c] + guests:
+                                    await broadcast_act(room, {"k": "presence", "cid": x.cid, "online": True}, 0)
                         else:
                             await broadcast(room, room.lobby())
                     elif m.get("spec"):
@@ -239,6 +245,22 @@ async def handle(ws):
             if t == "profile" and not room.started:
                 apply_profile(c, m)
                 await broadcast(room, room.lobby())
+            elif t == "add_local" and not room.started and not c.spec:
+                # ещё один игрок, который ходит с того же телефона
+                if len(room.players()) >= MAX_PLAYERS:
+                    await send(c, {"t": "err", "msg": "В комнате уже 10 игроков"})
+                    continue
+                g = Client(ws, room.next_cid)
+                room.next_cid += 1
+                apply_profile(g, m)
+                g.owner = c.cid
+                room.clients[g.cid] = g
+                await broadcast(room, room.lobby())
+            elif t == "remove_local" and not room.started:
+                g = room.clients.get(m.get("cid"))
+                if g is not None and g.owner == c.cid:
+                    room.clients.pop(g.cid)
+                    await broadcast(room, room.lobby())
             elif t == "cfg" and c.cid == room.host and not room.started:
                 room.cfg = m.get("cfg") or {}
                 await broadcast(room, room.lobby())
@@ -258,7 +280,9 @@ async def handle(ws):
             elif t == "act" and room.started and not c.spec:
                 a = m.get("a")
                 if isinstance(a, dict):
-                    await broadcast_act(room, a, c.cid)
+                    # "as" — от имени какого своего игрока ход
+                    who = room.clients.get(m.get("as")) if m.get("as") else None
+                    await broadcast_act(room, a, who.cid if who is not None and who.owner == c.cid else c.cid)
             elif t == "emote" and room.started and not c.spec:
                 # быстрая реплика («Я тут!», «Быстрее!»): не часть игры, просто раздаём всем в комнате
                 if time.time() - getattr(c, "last_emote", 0) >= 0.7:
@@ -276,15 +300,20 @@ async def handle(ws):
         guard.cancel()
         per_ip[ip] = max(0, per_ip.get(ip, 1) - 1)
         if c is not None and room is not None and c.ws is ws:
-            c.online = False
+            mine = [c] + [x for x in room.clients.values() if x.owner == c.cid]
+            for x in mine:
+                x.online = False
             if not room.started:
-                room.clients.pop(c.cid, None)
-                if room.host == c.cid and room.players():
-                    room.host = room.players()[0].cid
+                for x in mine:
+                    room.clients.pop(x.cid, None)
+                phones = [x for x in room.players() if not x.owner]
+                if room.host == c.cid and phones:
+                    room.host = phones[0].cid
                 if room.clients:
                     await broadcast(room, room.lobby())
             elif not c.spec:
-                await broadcast_act(room, {"k": "presence", "cid": c.cid, "online": False}, 0)
+                for x in mine:
+                    await broadcast_act(room, {"k": "presence", "cid": x.cid, "online": False}, 0)
             log.info("%s отключился от %s", c.name, room.code)
 
 
