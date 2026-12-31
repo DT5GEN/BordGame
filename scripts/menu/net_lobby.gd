@@ -303,6 +303,9 @@ func open() -> void:
 	visible = true
 	move_to_front()
 	server_edit.text = Net.saved_url()
+	var def := str(Net.default_server().get("url", ""))
+	if def != "":
+		server_edit.placeholder_text = "наш сервер: " + def
 	if name_edit.text == "":
 		name_edit.text = str(Settings.get_meta("net_name", ""))
 	_connect_signals()

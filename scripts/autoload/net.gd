@@ -46,16 +46,27 @@ static func normalize(u: String) -> String:
 		u += ":%d" % DEFAULT_PORT
 	return u
 
+## Адрес «по умолчанию» из data/server.json: {"url": "1.2.3.4:7777", "old": ["прежний адрес"]}.
+## В репозитории он пустой, настоящий адрес лежит только в копии на своём компьютере.
+func default_server() -> Dictionary:
+	if FileAccess.file_exists("res://data/server.json"):
+		var d = JSON.parse_string(FileAccess.get_file_as_string("res://data/server.json"))
+		if typeof(d) == TYPE_DICTIONARY:
+			return d
+	return {}
+
+## Что подставить в поле адреса: то, что вводили раньше, иначе адрес по умолчанию.
+## Запомненный прежний адрес сервера заменяется на новый.
 func saved_url() -> String:
+	var def := default_server()
 	if FileAccess.file_exists(URL_PATH):
 		var d = JSON.parse_string(FileAccess.get_file_as_string(URL_PATH))
 		if typeof(d) == TYPE_DICTIONARY and str(d.get("url", "")) != "":
-			return str(d["url"])
-	if FileAccess.file_exists("res://data/server.json"):
-		var d2 = JSON.parse_string(FileAccess.get_file_as_string("res://data/server.json"))
-		if typeof(d2) == TYPE_DICTIONARY:
-			return str(d2.get("url", ""))
-	return ""
+			var u := str(d["url"])
+			var outdated: bool = def.get("old", []).any(func(o): return normalize(str(o)) == normalize(u))
+			if not outdated:
+				return u
+	return str(def.get("url", ""))
 
 func save_url(u: String) -> void:
 	var f := FileAccess.open(URL_PATH, FileAccess.WRITE)
